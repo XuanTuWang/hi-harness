@@ -1118,7 +1118,7 @@ export function createRuntimeHost(
         }
       }
     },
-    async readSidechatTurns(context, profileId, nativeId, cursor) {
+    async readSidechatTurns(context, profileId, nativeId, cursor, afterTurnId) {
       const profile = historyProfile(context, profileId);
       if (
         !supportsSidechat(profile) ||
@@ -1127,7 +1127,7 @@ export function createRuntimeHost(
       )
         throw new ApplicationError('invalid_request', 'Side chat history unavailable');
       const { harness } = await historyConnection(context, profile);
-      return harness.readSidechatTurns(nativeId, cursor);
+      return harness.readSidechatTurns(nativeId, cursor, afterTurnId);
     },
     async readHistorySession(context, profileId, nativeId, cursor, limit) {
       const profile = historyProfile(context, profileId);

@@ -64,7 +64,7 @@ The new chat opens automatically with a numbered name such as “Website design 
 
 Each harness adapter declares the two actions separately. Codex currently supports both. Wait for the current reply to finish before copying a chat. The two chats share the workspace. Forking does not revert files, goals, scheduled tasks, or messages sent to other apps.
 
-When you continue the same Codex chat in another client, hi harness checks for new replies when you return and before sending or copying. The original question may contain private instructions added by that client, so the chat marks its place and shows the reply. Read the question in the client where you sent it. A copy includes the updated history. An existing branch keeps its own history.
+When you continue the same Codex chat in another client, hi harness checks for new replies when you return and before sending or copying. It uses the question saved locally by hi harness when available. For plain text typed in the interactive Codex terminal, it checks the session, timestamp and exact text against recent input history. If the question cannot be verified, you see the reply and a prompt to read the question in the sending client. This keeps private instructions added by that client out of the chat. A copy includes the updated history. An existing branch keeps its own history.
 
 If a new reply arrives while you are composing a message, review it and send your draft again. If the histories no longer match, try **Fork from here** on a reply before the gap.
 

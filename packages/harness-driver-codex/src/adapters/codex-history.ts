@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
 import type { CodexOptions } from './codex.js';
+import { questionInputs, type QuestionInput } from './codex-input-history.js';
 import type { Rpc } from './rpc.js';
 
 const thread = z.object({
@@ -70,7 +71,7 @@ const finalReply = z.object({
     .nullish(),
 });
 
-function sidechatTurn(turn: z.infer<typeof turns>[number]) {
+function sidechatTurn(turn: z.infer<typeof turns>[number], questionInput?: QuestionInput) {
   if (!turn.id) throw new Error('Native history turn identity is unavailable');
   const identity = { id: turn.id, status: turn.status ?? 'unknown' };
   if (turn.status !== 'completed' || (turn.itemsView && turn.itemsView !== 'full')) return identity;
@@ -94,6 +95,7 @@ function sidechatTurn(turn: z.infer<typeof turns>[number]) {
   return {
     ...identity,
     assistant: answer.data.text,
+    ...(questionInput && { questionInput }),
     ...(startedAt && { startedAt }),
     ...(completedAt && { completedAt }),
   };
@@ -105,6 +107,7 @@ export function codexHistoryProtocol(
   options: Pick<CodexOptions, 'cwd' | 'env'>,
   exclude?: (item: z.infer<typeof thread>) => boolean,
   prepared?: (id: string) => boolean,
+  readInputs?: (home: string, threadId: string) => Promise<string[]>,
 ) {
   async function readTurns(id: string, cursor?: string, limit?: number) {
     await ready;
@@ -142,11 +145,27 @@ export function codexHistoryProtocol(
     return { source: result.thread, items, nextCursor };
   }
   return {
-    async readSidechatTurns(id: string, cursor?: string) {
+    async readSidechatTurns(id: string, cursor?: string, afterTurnId?: string) {
       const { items, nextCursor } = await readTurns(id, cursor, 32);
       if (nextCursor && nextCursor === cursor)
         throw new Error('Native history cursor did not advance');
-      return { turns: items.map(sidechatTurn), ...(nextCursor && { nextCursor }) };
+      const home = options.env?.CODEX_HOME;
+      const start = items.findIndex((turn) => turn.id === afterTurnId) + 1;
+      const questions =
+        readInputs && home && afterTurnId && (cursor || start < items.length)
+          ? await questionInputs(
+              () => readInputs(resolve(options.cwd ?? process.cwd(), home), id),
+              id,
+              items,
+              start,
+            )
+          : undefined;
+      return {
+        turns: items.map((turn) =>
+          sidechatTurn(turn, turn.id ? questions?.get(turn.id) : undefined),
+        ),
+        ...(nextCursor && { nextCursor }),
+      };
     },
     async list(query: string, cursor?: string, limit = 10) {
       await ready;

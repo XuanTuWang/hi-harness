@@ -269,6 +269,8 @@ export interface SidechatTurnPage {
     id: string;
     status: string;
     assistant?: string;
+    /** A session-scoped input key and, when independently verified, user-facing text. */
+    questionInput?: { key: string; verifiedText?: string };
     startedAt?: string;
     completedAt?: string;
   }[];
@@ -367,7 +369,11 @@ export interface DriverPort {
   }>;
   /** Read the visible text of a listed thread without acquiring a native session writer. */
   readHistoryReference?(nativeId: string): Promise<Omit<HistoryReferenceContent, 'content'>>;
-  readSidechatTurns?(nativeId: string, cursor?: string): Promise<SidechatTurnPage>;
+  readSidechatTurns?(
+    nativeId: string,
+    cursor?: string,
+    afterTurnId?: string,
+  ): Promise<SidechatTurnPage>;
   readHistorySession?(
     nativeId: string,
     cursor?: string,

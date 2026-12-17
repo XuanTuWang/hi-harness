@@ -577,10 +577,10 @@ export class Harness {
     if (!this.driver.listHistorySessions) throw new Error('unsupported_history_source');
     return this.driver.listHistorySessions(input);
   }
-  async readSidechatTurns(nativeId: string, cursor?: string) {
+  async readSidechatTurns(nativeId: string, cursor?: string, afterTurnId?: string) {
     await this.requireAction('readConversation', { nativeSessionId: nativeId });
     if (!this.driver.readSidechatTurns) throw new Error('unsupported_history_source');
-    return this.driver.readSidechatTurns(nativeId, cursor);
+    return this.driver.readSidechatTurns(nativeId, cursor, afterTurnId);
   }
   async readConversation(nativeId: string, cursor?: string, limit?: number) {
     await this.requireAction('readConversation', { nativeSessionId: nativeId });

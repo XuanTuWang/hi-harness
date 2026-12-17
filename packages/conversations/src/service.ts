@@ -1,3 +1,4 @@
+import type { SidechatTurnPage } from '@hi-harness/harness-adapter';
 import { withModelUsageSource } from '@hi-harness/model-usage';
 import { indexTranscriptMessage } from './session-transcript.js';
 import { rowOutputMessages } from './output-context.js';
@@ -29,6 +30,7 @@ import {
   parseCardResult,
   dataScopeKey,
   type ConversationChange,
+  type ConversationSession,
   type ConversationView,
   type MessageView,
   type RequestContext,
@@ -357,9 +359,9 @@ type ManagedConversationService = ConversationService & {
   appendSidechatTurns(
     context: RequestContext,
     end: MessageView,
-    profileId: string,
+    binding: Pick<ConversationSession, 'profileId' | 'nativeSessionId'>,
     anchorRunId: string,
-    turns: import('@hi-harness/harness-adapter').SidechatTurnPage['turns'],
+    turns: SidechatTurnPage['turns'],
   ): Promise<void>;
 };
 
@@ -497,6 +499,80 @@ export function createManagedConversationService(
     a.principalId === b.principalId &&
     dataScopeKey(a.scope) === dataScopeKey(b.scope) &&
     a.delegationRef === b.delegationRef;
+  // Resuming a native session can create a second local view. Recover only
+  // its user-facing messages, never the instructions dispatched to the model.
+  async function localSidechatQuestions(
+    state: ConversationRows,
+    context: RequestContext,
+    destination: string,
+    history: Pick<ConversationSession, 'profileId' | 'nativeSessionId'>,
+    turns: SidechatTurnPage['turns'],
+  ) {
+    const questions = new Map<string, string>();
+    const [source, other] = await state.views({ history, limit: 2 });
+    if (
+      !source ||
+      other ||
+      source.conversationId === destination ||
+      source.purpose !== 'history' ||
+      source.sidechatOrigin !== 'hh'
+    )
+      return questions;
+
+    const { conversationId } = source;
+    // A native turn may finish just before its local work settles. Retrying
+    // after settlement avoids permanently saving an empty question.
+    if ((await state.work({ conversationId, nonterminal: true, limit: 1 })).length)
+      throw new ApplicationError('sidechat_history_updated', 'Side chat changed during refresh');
+    const pending = new Set(turns.map((turn) => turn.id));
+    const recent = await state.messages({
+      conversationId,
+      human: true,
+      excludeTranscriptOnly: true,
+      latest: true,
+      limit: Math.max(32, turns.length),
+    });
+    for (let offset = 0; offset < recent.length; offset += 32) {
+      const batch = recent.slice(offset, offset + 32);
+      const messages = new Map(batch.map((message) => [message.messageId, message]));
+      const work = await state.work({ conversationId, messageIds: [...messages.keys()] });
+      const runs = new Map<string, MessageView>();
+      for (const item of work) {
+        const { runId, messageId } = item.view;
+        const message = messages.get(messageId);
+        if (
+          message &&
+          humanMessage(message) &&
+          !message.transcriptOnly &&
+          runId &&
+          item.view.state === 'succeeded' &&
+          !item.cancelRequested &&
+          !item.background &&
+          (!item.trigger || item.trigger.kind === 'human') &&
+          sameAuthority(item.origin, context)
+        )
+          runs.set(runId, message);
+      }
+      for (const { id: runId, value } of await getRunDetails(state.tx, [...runs.keys()])) {
+        if (
+          value.run.status !== 'succeeded' ||
+          value.run.conversationId !== conversationId ||
+          value.session.profileId !== history.profileId ||
+          value.session.nativeSessionId !== history.nativeSessionId
+        )
+          continue;
+        const id = value.events.find((event) => event.nativeRunId)?.nativeRunId;
+        if (!id || !pending.has(id)) continue;
+        const message = runs.get(runId)!;
+        const text = message.displayText ?? message.text;
+        questions.set(
+          id,
+          questions.has(id) || !text.trim() || text.includes('/.hh-attachments/') ? '' : text,
+        );
+      }
+    }
+    return questions;
+  }
   async function enqueue(
     state: ConversationRows,
     context: RequestContext,
@@ -1850,7 +1926,7 @@ export function createManagedConversationService(
   }
 
   const service: ManagedConversationService = {
-    async appendSidechatTurns(context, end, profileId, anchorRunId, turns) {
+    async appendSidechatTurns(context, end, { profileId, nativeSessionId }, anchorRunId, turns) {
       const { conversationId } = end;
       await transaction(context, async (state) => {
         const view = await withRuntimeSelection(
@@ -1869,6 +1945,13 @@ export function createManagedConversationService(
             'sidechat_history_updated',
             'Side chat changed during refresh',
           );
+        const questions = await localSidechatQuestions(
+          state,
+          context,
+          conversationId,
+          { profileId, nativeSessionId },
+          turns,
+        );
         // Native timestamps can be rounded down to the second. Keep the
         // session order when the chat view sorts messages by creation time.
         let latest = end.createdAt;
@@ -1889,7 +1972,8 @@ export function createManagedConversationService(
             transcriptOnly: true as const,
             syncedTurn: { id: turn.id, anchorRunId },
           };
-          await append(state, { ...base, role: 'user', text: '' }, timestamp(turn.startedAt));
+          const text = questions.get(turn.id) ?? turn.questionInput?.verifiedText ?? '';
+          await append(state, { ...base, role: 'user', text }, timestamp(turn.startedAt));
           await append(
             state,
             { ...base, role: 'assistant', text: turn.assistant },

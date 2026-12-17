@@ -60,12 +60,24 @@ export async function sidechatSuffix(
     'Side chat cannot be reconciled',
   );
   const pages: SidechatTurnPage['turns'][] = [];
+  const inputs = new Map<string, SidechatTurnPage['turns'][number]>();
   const cursors = new Set<string>();
   const seen = new Set<string>();
   let cursor: string | undefined;
   do {
     const page = await read(cursor);
     const index = page.turns.findIndex((turn) => turn.id === anchor);
+    // Check the anchor too. An input can verify at most one turn even
+    // when the turns arrive on different pages.
+    for (const turn of page.turns) {
+      if (!turn.questionInput) continue;
+      const { key } = turn.questionInput;
+      const previous = inputs.get(key);
+      if (previous) {
+        delete previous.questionInput;
+        delete turn.questionInput;
+      } else inputs.set(key, turn);
+    }
     const suffix = page.turns.slice(index + 1);
     for (const turn of suffix) {
       if (turn.status === 'inProgress') throw new Error('Native turn is still running');

@@ -281,6 +281,7 @@ export interface ConfiguredRuntimeHost extends RuntimeHost {
     profileId: string,
     nativeId: string,
     cursor?: string,
+    afterTurnId?: string,
   ): Promise<import('@hi-harness/harness-adapter').SidechatTurnPage>;
   readHistorySession(
     context: RequestContext,

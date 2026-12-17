@@ -1728,7 +1728,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
             : [];
         return {
           id: m.messageId,
-          ...(m.syncedTurn && m.role === 'user' && { externalQuestion: true as const }),
+          ...(m.syncedTurn && m.role === 'user' && !text && { externalQuestion: true as const }),
           ...(m.forkedFromConversationId && {
             forkedFromConversationId: m.forkedFromConversationId,
           }),
@@ -2597,10 +2597,10 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       )
         throw unavailable;
       const turns = await sidechatSuffix(anchor, (cursor) =>
-        runtimes.readSidechatTurns!(context, profileId, binding.nativeSessionId, cursor),
+        runtimes.readSidechatTurns!(context, profileId, binding.nativeSessionId, cursor, anchor),
       );
       if (!turns.length) return false;
-      await conversations.appendSidechatTurns(context, end, profileId, point.runId, turns);
+      await conversations.appendSidechatTurns(context, end, binding, point.runId, turns);
       return true;
     } catch (error) {
       if (
