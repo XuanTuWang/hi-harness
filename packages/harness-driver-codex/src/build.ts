@@ -7,6 +7,7 @@ export function createDriver(options: HarnessConfiguration): DriverPort {
 }
 export const modelProtocols = CodexDriver.customModelProtocols;
 export const sidechatForks = Object.freeze({
+  historySync: true,
   whole: CodexDriver.forkSemantics.independentConversation,
   throughTurn: CodexDriver.forkSemantics.forkThroughTurn,
 });

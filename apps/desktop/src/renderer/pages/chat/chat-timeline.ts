@@ -107,6 +107,7 @@ export function stripSidechatSystemText(text: string) {
 
 export function sidechatDisplayMessages(messages: readonly ChatMessage[]): ChatMessage[] {
   return messages.flatMap((message) => {
+    if (message.externalQuestion) return [{ ...message, text: t('desktop.chat.externalQuestion') }];
     const text = stripSidechatSystemText(message.text);
     const quoteText = message.quote && stripSidechatSystemText(message.quote.text);
     if (text === message.text && quoteText === message.quote?.text) return [message];

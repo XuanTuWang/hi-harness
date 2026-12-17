@@ -27,6 +27,8 @@ export interface ExternalMessageInput {
   transcriptOnly?: true;
 }
 export interface DeliverMessageInput {
+  /** The last displayed message when sending from a side chat. */
+  seenMessageId?: string;
   /** Trusted host operations that neither wake nor steer the model. */
   transcriptOnly?: true;
   /** Host-only. Identify the external receipt of a command stored before transcriptOnly. */

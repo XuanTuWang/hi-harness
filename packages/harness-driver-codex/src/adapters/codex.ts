@@ -1102,6 +1102,9 @@ export class CodexDriver implements DriverPort {
       ...(input.limit !== undefined && cursor ? { nextCursor: cursor } : {}),
     };
   }
+  readSidechatTurns(nativeId: string, cursor?: string) {
+    return this.nativeHistory().readSidechatTurns(nativeId, cursor);
+  }
   async readHistorySession(nativeId: string, cursor?: string, limit?: number) {
     const result = await this.nativeHistory().read(nativeId, cursor, limit);
     return {

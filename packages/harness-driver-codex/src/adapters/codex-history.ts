@@ -43,6 +43,8 @@ exit(($! == EAGAIN || $! == EWOULDBLOCK) ? 2 : 3);
 const turns = z.array(
   z.object({
     id: z.string().optional(),
+    status: z.string().optional(),
+    itemsView: z.string().optional(),
     startedAt: z.number().nullish(),
     completedAt: z.number().nullish(),
     items: z.array(z.unknown()),
@@ -55,6 +57,48 @@ function turnTimestamp(seconds: number | null | undefined) {
   return Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
 }
 
+const finalReply = z.object({
+  text: z.string(),
+  // Legacy models omit the phase. Never promote commentary or a partial answer.
+  phase: z.literal('final_answer').nullish(),
+  delivery: z.null().optional(),
+  moderation: z
+    .object({
+      moderated: z.literal(false),
+      display: z.object({ mode: z.literal('show') }).nullish(),
+    })
+    .nullish(),
+});
+
+function sidechatTurn(turn: z.infer<typeof turns>[number]) {
+  if (!turn.id) throw new Error('Native history turn identity is unavailable');
+  const identity = { id: turn.id, status: turn.status ?? 'unknown' };
+  if (turn.status !== 'completed' || (turn.itemsView && turn.itemsView !== 'full')) return identity;
+  // Preserve the boundary even when this turn cannot be represented as one
+  // question and answer. Do not import attachments, tool output or hidden replies.
+  let question = false;
+  let reply: unknown;
+  for (const item of turn.items) {
+    if (!item || typeof item !== 'object' || !('type' in item)) return identity;
+    if (item.type === 'userMessage') {
+      if (question || reply) return identity;
+      // Codex does not distinguish the original input from instructions
+      // compiled by another client. Never publish the raw user echo.
+      question = true;
+    } else if (item.type === 'agentMessage') reply = item;
+  }
+  const answer = finalReply.safeParse(reply);
+  if (!question || !answer.success || !answer.data.text.trim()) return identity;
+  const startedAt = turnTimestamp(turn.startedAt);
+  const completedAt = turnTimestamp(turn.completedAt);
+  return {
+    ...identity,
+    assistant: answer.data.text,
+    ...(startedAt && { startedAt }),
+    ...(completedAt && { completedAt }),
+  };
+}
+
 export function codexHistoryProtocol(
   rpc: Rpc,
   ready: Promise<unknown>,
@@ -62,7 +106,48 @@ export function codexHistoryProtocol(
   exclude?: (item: z.infer<typeof thread>) => boolean,
   prepared?: (id: string) => boolean,
 ) {
+  async function readTurns(id: string, cursor?: string, limit?: number) {
+    await ready;
+    const result = z
+      .object({
+        thread: thread.extend({
+          model: z.string().nullish(),
+          modelProvider: z.string().nullish(),
+          turns: turns.optional(),
+        }),
+      })
+      .parse(
+        await rpc.request('thread/read', {
+          threadId: id,
+          includeTurns: limit === undefined && !prepared?.(id),
+        }),
+      );
+    if (result.thread.id !== id) throw new Error('Native history identity mismatch');
+    if (exclude?.(result.thread)) throw new Error('Native history is unavailable');
+    let items = result.thread.turns ?? [],
+      nextCursor: string | undefined;
+    if (limit !== undefined && !prepared?.(id)) {
+      const page = z.object({ data: turns, nextCursor: z.string().nullish() }).parse(
+        await rpc.request('thread/turns/list', {
+          threadId: id,
+          limit,
+          ...(cursor ? { cursor } : {}),
+          sortDirection: 'desc',
+          itemsView: 'full',
+        }),
+      );
+      items = page.data.reverse();
+      nextCursor = page.nextCursor ?? undefined;
+    }
+    return { source: result.thread, items, nextCursor };
+  }
   return {
+    async readSidechatTurns(id: string, cursor?: string) {
+      const { items, nextCursor } = await readTurns(id, cursor, 32);
+      if (nextCursor && nextCursor === cursor)
+        throw new Error('Native history cursor did not advance');
+      return { turns: items.map(sidechatTurn), ...(nextCursor && { nextCursor }) };
+    },
     async list(query: string, cursor?: string, limit = 10) {
       await ready;
       const items: ReturnType<typeof summary>[] = [];
@@ -107,38 +192,7 @@ export function codexHistoryProtocol(
       });
     },
     async read(id: string, cursor?: string, limit?: number) {
-      await ready;
-      const result = z
-        .object({
-          thread: thread.extend({
-            model: z.string().nullish(),
-            modelProvider: z.string().nullish(),
-            turns: turns.optional(),
-          }),
-        })
-        .parse(
-          await rpc.request('thread/read', {
-            threadId: id,
-            includeTurns: limit === undefined && !prepared?.(id),
-          }),
-        );
-      if (result.thread.id !== id) throw new Error('Native history identity mismatch');
-      if (exclude?.(result.thread)) throw new Error('Native history is unavailable');
-      let items = result.thread.turns ?? [],
-        nextCursor: string | undefined;
-      if (limit !== undefined && !prepared?.(id)) {
-        const page = z.object({ data: turns, nextCursor: z.string().nullish() }).parse(
-          await rpc.request('thread/turns/list', {
-            threadId: id,
-            limit,
-            ...(cursor ? { cursor } : {}),
-            sortDirection: 'desc',
-            itemsView: 'full',
-          }),
-        );
-        items = page.data.reverse();
-        nextCursor = page.nextCursor ?? undefined;
-      }
+      const { source, items, nextCursor } = await readTurns(id, cursor, limit);
       const messages: {
         id: string;
         role: 'user' | 'assistant';
@@ -184,9 +238,9 @@ export function codexHistoryProtocol(
             });
           }
         }
-      const { model, modelProvider } = result.thread;
+      const { model, modelProvider } = source;
       return {
-        ...summary(result.thread),
+        ...summary(source),
         ...(model
           ? { model: { id: model, ...(modelProvider ? { provider: modelProvider } : {}) } }
           : {}),

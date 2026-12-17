@@ -64,7 +64,9 @@ The new chat opens automatically with a numbered name such as “Website design 
 
 Each harness adapter declares the two actions separately. Codex currently supports both. Wait for the current reply to finish before copying a chat. The two chats share the workspace. Forking does not revert files, goals, scheduled tasks, or messages sent to other apps.
 
-If you continue a Codex chat in another client, a copy stops at the last reply shown in hi harness. If the harness saved extra messages between two replies, hi harness stops before creating a branch. This can also happen if you stopped a reply and the harness kept the unanswered prompt. Try **Fork from here** on a reply before that point.
+When you continue the same Codex chat in another client, hi harness checks for new replies when you return and before sending or copying. The original question may contain private instructions added by that client, so the chat marks its place and shows the reply. Read the question in the client where you sent it. A copy includes the updated history. An existing branch keeps its own history.
+
+If a new reply arrives while you are composing a message, review it and send your draft again. If the histories no longer match, try **Fork from here** on a reply before the gap.
 
 If hi harness cannot confirm whether a branch was created, check your harness history. Retrying the same request will not create a second branch. Select **Start a new branch** only if you have checked the history and want to send a new request.
 

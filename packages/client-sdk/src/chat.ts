@@ -242,6 +242,7 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     quote?: import('@hi-harness/contracts').MessageQuoteInput,
     eventReference?: import('@hi-harness/contracts').MessageEventReference,
     attachmentIds?: string[],
+    seenMessageId?: string,
   ): Promise<ChatSnapshot>;
   function send(
     id: string,
@@ -252,6 +253,7 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     quote?: import('@hi-harness/contracts').MessageQuoteInput,
     eventReference?: import('@hi-harness/contracts').MessageEventReference,
     attachmentIds?: string[],
+    seenMessageId?: string,
   ) {
     const receipt = display !== null && typeof display === 'object';
     const displayText = receipt ? display.displayText : display;
@@ -261,6 +263,7 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       {
         text,
         clientMessageId,
+        ...(seenMessageId !== undefined && { seenMessageId }),
         ...(displayText == null ? {} : { displayText }),
         ...(eventReference === undefined ? {} : { eventReference }),
         ...(references === undefined ? {} : { references }),

@@ -18,6 +18,7 @@ export async function verifyForkHistory(
   end: MessageView,
   nativeTurnIds: readonly string[],
   turnId: (detail: ConversationRunDetail) => string | undefined,
+  requireLatest: boolean,
 ) {
   const mismatch = new ApplicationError(
     'sidechat_history_mismatch',
@@ -29,7 +30,8 @@ export async function verifyForkHistory(
       conversationId: end.conversationId,
       throughSeq: end.seq,
     });
-    const runs = new Set<string>();
+    const expected: string[] = [];
+    const localRuns = new Map<string, number>();
     for (const { value } of rows) {
       if (
         value.role !== 'assistant' ||
@@ -37,23 +39,27 @@ export async function verifyForkHistory(
         (value.displayText === '' && !value.quote)
       )
         continue;
+      if (value.syncedTurn) {
+        expected.push(value.syncedTurn.id);
+        continue;
+      }
       const id = value.forkSourceRunId ?? value.originRunId;
-      if (id) runs.add(id);
-    }
-    const ids = [...runs];
-    const last = nativeTurnIds[ids.length - 1];
-    if (!last || ids.at(-1) !== (end.forkSourceRunId ?? end.originRunId)) throw mismatch;
-    // A run can emit several assistant messages. Compare each run once, in
-    // transcript order. Storage does not guarantee the order of a batch read.
-    for (let start = 0; start < ids.length; start += 64) {
-      const batch = ids.slice(start, start + 64);
-      const details = await getRunDetails(tx, batch);
-      const turns = new Map(details.map(({ id, value }) => [id, turnId(value)]));
-      for (const [i, id] of batch.entries()) {
-        const expected = turns.get(id);
-        if (!expected || expected !== nativeTurnIds[start + i]) throw mismatch;
+      // A local run can emit several assistant messages. Only count it once.
+      if (id && !localRuns.has(id)) {
+        localRuns.set(id, expected.length);
+        expected.push('');
       }
     }
+    if (rows.at(-1)?.value.messageId !== end.messageId) throw mismatch;
+    const ids = [...localRuns.keys()];
+    for (let start = 0; start < ids.length; start += 64) {
+      const details = await getRunDetails(tx, ids.slice(start, start + 64));
+      for (const { id, value } of details) expected[localRuns.get(id)!] = turnId(value) ?? '';
+    }
+    const last = expected.at(-1);
+    if (!last || expected.some((id, i) => !id || id !== nativeTurnIds[i])) throw mismatch;
+    if (requireLatest && nativeTurnIds.length !== expected.length)
+      throw new ApplicationError('sidechat_history_updated', 'Side chat changed before copying');
     return last;
   });
 }
