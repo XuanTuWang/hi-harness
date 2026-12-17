@@ -427,6 +427,8 @@ export interface DriverPort {
     nativeId: string,
     snapshot: Snapshot,
     lastTurnId?: string,
+    /** Verify the ordered native history and return the last visible turn before dispatch. */
+    verifyHistory?: (nativeTurnIds: readonly string[]) => Promise<string>,
   ): Promise<() => Promise<string>>;
   /** Replace the system instructions of an idle native session in place. */
   setSystemPrompt?(nativeId: string, systemPrompt: string): Promise<void>;

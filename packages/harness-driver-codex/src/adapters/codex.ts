@@ -1292,9 +1292,29 @@ export class CodexDriver implements DriverPort {
     const dispatch = await this.prepareFork(nativeId, snapshot, lastTurnId);
     return dispatch();
   }
-  async prepareFork(nativeId: string, snapshot: Snapshot, lastTurnId?: string) {
+  async prepareFork(
+    nativeId: string,
+    snapshot: Snapshot,
+    lastTurnId?: string,
+    verifyHistory?: (nativeTurnIds: readonly string[]) => Promise<string>,
+  ) {
     const rpc = await this.connected();
     await this.attachThread(nativeId, rpc);
+    let prefix: string[] | undefined;
+    if (verifyHistory) {
+      const { thread } = await rpc.request<{ thread: { id: string; turns: { id: string }[] } }>(
+        'thread/read',
+        { threadId: nativeId, includeTurns: true },
+      );
+      if (thread.id !== nativeId) throw new Error('Native session identity mismatch');
+      const ids = thread.turns.map((turn) => turn.id);
+      const boundary = await verifyHistory(ids);
+      const index = ids.indexOf(boundary);
+      if (index < 0 || (lastTurnId && boundary !== lastTurnId))
+        throw new Error('Native fork boundary mismatch');
+      lastTurnId = boundary;
+      prefix = ids.slice(0, index + 1);
+    }
     const settings = this.settings(snapshot);
     delete settings.dynamicTools;
     delete settings.allowProviderModelFallback;
@@ -1319,7 +1339,12 @@ export class CodexDriver implements DriverPort {
       if (!result.thread.id || result.thread.id === nativeId)
         throw new Error('Native fork did not return an independent session');
       // Older servers may silently ignore lastTurnId. Never bind a full copy in its place.
-      if (lastTurnId && result.thread.turns?.at(-1)?.id !== lastTurnId) {
+      const copied = result.thread.turns;
+      if (
+        (lastTurnId && copied?.at(-1)?.id !== lastTurnId) ||
+        (prefix &&
+          (copied?.length !== prefix.length || prefix.some((id, i) => copied[i]?.id !== id)))
+      ) {
         await rpc.request('thread/unsubscribe', { threadId: result.thread.id });
         throw new Error('Codex did not confirm the requested fork boundary');
       }

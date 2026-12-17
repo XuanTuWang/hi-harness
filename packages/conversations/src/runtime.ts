@@ -1,4 +1,4 @@
-import { forkOnce } from './sidechat-fork.js';
+import { forkOnce, verifyForkHistory } from './sidechat-fork.js';
 import { sidechatTitleGenerator } from './sidechat-title.js';
 import { extractAttachmentViews } from '@hi-harness/contracts/chat-attachment';
 import { observePreparation } from '@hi-harness/observability';
@@ -2629,8 +2629,19 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         whole && end.forkSourceRunId && view.historySession
           ? { ...view.historySession, kind: detail.session.kind }
           : detail.session;
-      const nativeId = await options.runtimes.forkSidechat(context, session, lastTurnId, () =>
-        reserve(end),
+      const nativeId = await options.runtimes.forkSidechat(
+        context,
+        session,
+        lastTurnId,
+        () => reserve(end),
+        (turns) =>
+          verifyForkHistory(
+            options.storage,
+            context,
+            end,
+            turns,
+            ({ events }) => events.find((event) => event.nativeRunId)?.nativeRunId ?? undefined,
+          ),
       );
       if (!nativeId || nativeId === session.nativeSessionId)
         throw new ApplicationError('unknown_outcome', 'Invalid fork identity');

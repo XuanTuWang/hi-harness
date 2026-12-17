@@ -347,6 +347,7 @@ export class Harness {
     nativeId: string,
     options: SessionOptions & { lastTurnId?: string } = {},
     beforeDispatch?: () => Promise<void>,
+    verifyHistory?: (nativeTurnIds: readonly string[]) => Promise<string>,
   ): Promise<Session> {
     if (!nativeId?.trim()) throw new Error('Missing native fork source');
     if (options.lastTurnId !== undefined && !options.lastTurnId.trim())
@@ -357,7 +358,13 @@ export class Harness {
       this.driver.expectSessionVersion(nativeId, options.expectedNativeSessionVersion);
     }
     return this.observer.async('api.session.fork', {}, () =>
-      this.createSessionInternal(options, nativeId, options.lastTurnId, beforeDispatch),
+      this.createSessionInternal(
+        options,
+        nativeId,
+        options.lastTurnId,
+        beforeDispatch,
+        verifyHistory,
+      ),
     );
   }
   /** Copies visible transcript data into a new target session. Does not execute either session. */
@@ -1037,6 +1044,7 @@ export class Harness {
     forkFrom?: string,
     lastTurnId?: string,
     beforeDispatch?: () => Promise<void>,
+    verifyHistory?: (nativeTurnIds: readonly string[]) => Promise<string>,
   ): Promise<Session> {
     this.active();
     const { snapshot, extensions } = this.configuration(options);
@@ -1053,7 +1061,12 @@ export class Harness {
           if (forkFrom === undefined) return this.driver.create(config);
           if (!beforeDispatch) return this.driver.fork!(forkFrom, config, lastTurnId);
           if (!this.driver.prepareFork) throw new Error('Native fork preparation unavailable');
-          const dispatch = await this.driver.prepareFork(forkFrom, config, lastTurnId);
+          const dispatch = await this.driver.prepareFork(
+            forkFrom,
+            config,
+            lastTurnId,
+            verifyHistory,
+          );
           await beforeDispatch();
           return dispatch();
         },

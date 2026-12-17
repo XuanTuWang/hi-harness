@@ -103,6 +103,8 @@ export function useSidechatFork(
         cause instanceof Error ? ('code' in cause ? cause.code : cause.message) : undefined;
       if (typeof target === 'string') setError({ message: 'desktop.sidechats.openFailed' });
       else if (code === 'sidechat_running') setError({ message: 'desktop.chat.copyRunning' });
+      else if (code === 'sidechat_history_mismatch')
+        setError({ message: 'desktop.chat.forkHistoryMismatch' });
       else if (code === 'unknown_outcome')
         setError({ message: 'desktop.chat.forkUnconfirmed', unconfirmed: target });
       else setError({ message: 'desktop.chat.forkFailed' });

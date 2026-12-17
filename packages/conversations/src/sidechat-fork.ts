@@ -1,12 +1,62 @@
 import {
   ApplicationError,
+  type ConversationRunDetail,
   type ForkSidechatInput,
   type MessageView,
   type RequestContext,
 } from '@hi-harness/contracts';
+import { getRunDetails } from './run-details.js';
 import type { RuntimeConversationOptions } from './chat-api.js';
 
 type ConfirmedFork = { nativeId: string; messageId: string };
+
+// Native history may contain turns written by another client. Verify the complete
+// visible prefix before creating a branch, including replies inherited from ancestors.
+export async function verifyForkHistory(
+  storage: RuntimeConversationOptions['storage'],
+  context: RequestContext,
+  end: MessageView,
+  nativeTurnIds: readonly string[],
+  turnId: (detail: ConversationRunDetail) => string | undefined,
+) {
+  const mismatch = new ApplicationError(
+    'sidechat_history_mismatch',
+    'Side chat history differs from native history',
+  );
+  return storage.transaction(context, async (tx) => {
+    const rows = await tx.conversationRows<MessageView>({
+      kind: 'messages',
+      conversationId: end.conversationId,
+      throughSeq: end.seq,
+    });
+    const runs = new Set<string>();
+    for (const { value } of rows) {
+      if (
+        value.role !== 'assistant' ||
+        value.userInputRequest ||
+        (value.displayText === '' && !value.quote)
+      )
+        continue;
+      const id = value.forkSourceRunId ?? value.originRunId;
+      if (id) runs.add(id);
+    }
+    const ids = [...runs];
+    const last = nativeTurnIds[ids.length - 1];
+    if (!last || ids.at(-1) !== (end.forkSourceRunId ?? end.originRunId)) throw mismatch;
+    // A run can emit several assistant messages. Compare each run once, in
+    // transcript order. Storage does not guarantee the order of a batch read.
+    for (let start = 0; start < ids.length; start += 64) {
+      const batch = ids.slice(start, start + 64);
+      const details = await getRunDetails(tx, batch);
+      const turns = new Map(details.map(({ id, value }) => [id, turnId(value)]));
+      for (const [i, id] of batch.entries()) {
+        const expected = turns.get(id);
+        if (!expected || expected !== nativeTurnIds[start + i]) throw mismatch;
+      }
+    }
+    return last;
+  });
+}
 
 // Native fork APIs may not accept an idempotency key. Only the caller that
 // records the dispatch may send it, including across Runtime restarts.

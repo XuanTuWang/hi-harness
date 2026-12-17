@@ -1066,7 +1066,7 @@ export function createRuntimeHost(
       const page = await harness.searchHistory(input);
       return { ...page, items: page.items.map(productHistorySession) };
     },
-    async forkSidechat(context, session, lastTurnId, beforeDispatch) {
+    async forkSidechat(context, session, lastTurnId, beforeDispatch, verifyHistory) {
       const profile = authorized(context, session.profileId);
       if (
         profile.kind !== session.kind ||
@@ -1098,6 +1098,7 @@ export function createRuntimeHost(
             ...(nativeSessionVersion && { expectedNativeSessionVersion: nativeSessionVersion }),
           },
           beforeDispatch,
+          verifyHistory,
         );
         // Cleanup cannot undo a confirmed native fork. Preserve its identity for binding.
         try {

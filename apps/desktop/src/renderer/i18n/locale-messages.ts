@@ -3099,6 +3099,8 @@ export const zhCN = {
   'desktop.chat.forkFailed': '未能打开新聊天。请检查执行器和原会话后重试。',
   'desktop.chat.forkUnconfirmed':
     '无法确认新聊天是否已创建。请先查看执行器的会话记录，避免重复创建。',
+  'desktop.chat.forkHistoryMismatch':
+    '部分消息与原会话对不上，未创建分支。请尝试在更早的回复下选择“从这里分支”。',
   'desktop.chat.forkAgain': '已核对，重新创建',
   'desktop.chat.recalledMemories.one': '本轮记忆 · 1 条',
   'desktop.chat.recalledMemories.many': '本轮记忆 · {count} 条',
@@ -6897,6 +6899,8 @@ export const en = {
     'Could not open the new chat. Check your harness and the original chat, then retry.',
   'desktop.chat.forkUnconfirmed':
     'Could not confirm whether the chat was created. Check your harness history before starting a new branch.',
+  'desktop.chat.forkHistoryMismatch':
+    'Some messages don’t match the original session. No branch was created. Try “Fork from here” on an earlier reply.',
   'desktop.chat.forkAgain': 'Start a new branch',
   'desktop.chat.recalledMemories.one': '1 memory in context',
   'desktop.chat.recalledMemories.many': '{count} memories in context',

@@ -274,6 +274,7 @@ export interface ConfiguredRuntimeHost extends RuntimeHost {
     >,
     lastTurnId: string | undefined,
     beforeDispatch: () => Promise<void>,
+    verifyHistory?: (nativeTurnIds: readonly string[]) => Promise<string>,
   ): Promise<string>;
   readHistorySession(
     context: RequestContext,
