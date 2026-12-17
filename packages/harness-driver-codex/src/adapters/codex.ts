@@ -260,6 +260,10 @@ function logTiming(
 
 export class CodexDriver implements DriverPort {
   static readonly customModelProtocols = ['responses'] as const;
+  static readonly forkSemantics = {
+    independentConversation: true,
+    forkThroughTurn: true,
+  } as const;
   readonly name = 'codex';
   readonly capabilities = {
     tools: true,
@@ -914,8 +918,7 @@ export class CodexDriver implements DriverPort {
           : {
               ...ready,
               semantics: {
-                independentConversation: true,
-                forkThroughTurn: true,
+                ...CodexDriver.forkSemantics,
                 isolatedEnvironment: false,
                 acceptsTools: true,
                 tools: 'inherited',
@@ -1286,15 +1289,17 @@ export class CodexDriver implements DriverPort {
     }
   }
   async fork(nativeId: string, snapshot: Snapshot, lastTurnId?: string): Promise<string> {
+    const dispatch = await this.prepareFork(nativeId, snapshot, lastTurnId);
+    return dispatch();
+  }
+  async prepareFork(nativeId: string, snapshot: Snapshot, lastTurnId?: string) {
     const rpc = await this.connected();
     await this.attachThread(nativeId, rpc);
     const settings = this.settings(snapshot);
     delete settings.dynamicTools;
     delete settings.allowProviderModelFallback;
     if (snapshot.cwd === undefined) delete settings.cwd;
-    const result = await rpc.request<
-      { thread: { id: string; turns?: { id: string }[] } } & NativeThreadSettings
-    >('thread/fork', {
+    const params = {
       ...settings,
       ...(await this.shellConfiguration(
         snapshot.cwd ?? this.options.cwd,
@@ -1306,26 +1311,31 @@ export class CodexDriver implements DriverPort {
       attachToSource: false,
       deferGoalContinuation: true,
       ...(this.options.threadSource ? { threadSource: this.options.threadSource } : {}),
-    });
-    if (!result.thread.id || result.thread.id === nativeId)
-      throw new Error('Native fork did not return an independent session');
-    // Older servers may silently ignore lastTurnId. Never bind a full copy in its place.
-    if (lastTurnId && result.thread.turns?.at(-1)?.id !== lastTurnId) {
-      await rpc.request('thread/unsubscribe', { threadId: result.thread.id });
-      throw new Error('Codex did not confirm the requested fork boundary');
-    }
-    const inheritedTools = this.nativeSessionTools.get(nativeId);
-    if (inheritedTools) this.nativeSessionTools.set(result.thread.id, inheritedTools);
-    this.sessionSettings.set(result.thread.id, {
-      env: snapshot.env,
-      effort: snapshot.model?.reasoningEffort,
-      turnPermissions: this.nativeTurnPermissions(snapshot.permission, result),
-      model: snapshot.model?.id ?? this.options.model,
-      defaultModel: this.options.model ?? (snapshot.model ? undefined : result.model),
-      provider: snapshot.model?.provider ?? this.options.modelProvider,
-    });
-    this.rememberThread(result.thread.id, snapshot, rpc);
-    return result.thread.id;
+    };
+    return async () => {
+      const result = await rpc.request<
+        { thread: { id: string; turns?: { id: string }[] } } & NativeThreadSettings
+      >('thread/fork', params);
+      if (!result.thread.id || result.thread.id === nativeId)
+        throw new Error('Native fork did not return an independent session');
+      // Older servers may silently ignore lastTurnId. Never bind a full copy in its place.
+      if (lastTurnId && result.thread.turns?.at(-1)?.id !== lastTurnId) {
+        await rpc.request('thread/unsubscribe', { threadId: result.thread.id });
+        throw new Error('Codex did not confirm the requested fork boundary');
+      }
+      const inheritedTools = this.nativeSessionTools.get(nativeId);
+      if (inheritedTools) this.nativeSessionTools.set(result.thread.id, inheritedTools);
+      this.sessionSettings.set(result.thread.id, {
+        env: snapshot.env,
+        effort: snapshot.model?.reasoningEffort,
+        turnPermissions: this.nativeTurnPermissions(snapshot.permission, result),
+        model: snapshot.model?.id ?? this.options.model,
+        defaultModel: this.options.model ?? (snapshot.model ? undefined : result.model),
+        provider: snapshot.model?.provider ?? this.options.modelProvider,
+      });
+      this.rememberThread(result.thread.id, snapshot, rpc);
+      return result.thread.id;
+    };
   }
   async readSessionTools(nativeId: string): Promise<Snapshot['tools'] | undefined> {
     const known = this.nativeSessionTools.get(nativeId);

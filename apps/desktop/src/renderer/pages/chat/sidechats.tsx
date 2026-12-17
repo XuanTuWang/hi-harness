@@ -1,5 +1,5 @@
 import * as Popover from '@radix-ui/react-popover';
-import { ForkIcon, useSidechatFork } from './sidechat-fork.js';
+import { useSidechatFork } from './sidechat-fork.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Input } from '@heroui/react/input';
@@ -776,18 +776,12 @@ export function Sidechats({
       {menu && visible && (
         <SidechatMenu
           key={menu.session.conversationId}
-          client={client}
           session={menu.session}
           point={menu.point}
           anchor={menu.anchor}
-          codex={
-            workspace?.sources.some(
-              (source) => source.profileId === menu.session.profileId && source.kind === 'codex',
-            ) ?? false
-          }
           close={() => setMenu(undefined)}
           manage={() => setEdit({ kind: 'session', session: menu.session, anchor: menu.anchor })}
-          branch={(id) => void fork.open(menu.session.conversationId, id)}
+          copy={() => void fork.create(menu.session.conversationId)}
         />
       )}
       {edit && (
@@ -830,42 +824,20 @@ export function Sidechats({
 }
 
 function SidechatMenu({
-  client,
   session,
   anchor,
   point,
-  codex,
   close,
   manage,
-  branch,
+  copy,
 }: {
-  client: Client;
   session: SidechatSummary;
   anchor: HTMLButtonElement;
   point: DOMRect;
-  codex: boolean;
   close(): void;
   manage(): void;
-  branch(messageId: string): void;
+  copy(): void;
 }) {
-  const [reply, setReply] = useState<string | null>();
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    if (!codex) return;
-    let active = true;
-    // Inspect only this chat when requested, never every chat while listing the sidebar.
-    void client.get(session.conversationId, 32).then(
-      (chat) => {
-        if (active) setReply(chat.messages.filter((message) => message.canFork).at(-1)?.id ?? null);
-      },
-      () => {
-        if (active) setFailed(true);
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [client, session.conversationId, codex]);
   return (
     <Popover.Root
       open
@@ -907,28 +879,22 @@ function SidechatMenu({
             <Icon name="edit" />
             {t('desktop.sidechats.editChat')}
           </button>
-          {codex && !failed && reply === undefined && (
-            <p role="status">
-              <LoadingLabel>{t('settings.App.loadingSessions')}</LoadingLabel>
-            </p>
-          )}
-          {reply && (
+          {session.canCopy && (
             <>
               <button
                 type="button"
                 role="menuitem"
                 onClick={() => {
                   close();
-                  branch(reply);
+                  copy();
                 }}
               >
-                <ForkIcon />
-                {t('desktop.chat.forkLatest')}
+                <Icon name="copy" />
+                {t('desktop.chat.copyCurrent')}
               </button>
               <p>{t('desktop.chat.forkDescription')}</p>
             </>
           )}
-          {failed && <p role="alert">{t('desktop.sidechats.openFailed')}</p>}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>

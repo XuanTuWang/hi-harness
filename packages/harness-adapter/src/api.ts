@@ -256,6 +256,11 @@ export interface CapabilityContext {
   /** An existing native identity, when evaluating a conversation action. */
   nativeSessionId?: string;
 }
+/** Static opt-in for sidechat forks. Native availability is checked again on dispatch. */
+export interface SidechatForkCapabilities {
+  readonly whole: boolean;
+  readonly throughTurn: boolean;
+}
 export interface CapabilityDescriptor {
   status: 'supported' | 'unsupported' | 'unavailable';
   reason?: string;
@@ -417,6 +422,12 @@ export interface DriverPort {
   ): Promise<void>;
   /** Create a distinct native conversation preserving the source history. Never start a turn. */
   fork?(nativeId: string, snapshot: Snapshot, lastTurnId?: string): Promise<string>;
+  /** Finish fallible setup without forking. Only the returned function may send the fork request. */
+  prepareFork?(
+    nativeId: string,
+    snapshot: Snapshot,
+    lastTurnId?: string,
+  ): Promise<() => Promise<string>>;
   /** Replace the system instructions of an idle native session in place. */
   setSystemPrompt?(nativeId: string, systemPrompt: string): Promise<void>;
   /**

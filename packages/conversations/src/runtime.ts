@@ -1,3 +1,4 @@
+import { forkOnce } from './sidechat-fork.js';
 import { sidechatTitleGenerator } from './sidechat-title.js';
 import { extractAttachmentViews } from '@hi-harness/contracts/chat-attachment';
 import { observePreparation } from '@hi-harness/observability';
@@ -18,6 +19,7 @@ import {
   runtimeSessionConfigurationKey,
   type ChatMessage,
   type ChatSnapshot,
+  type SidechatSummary,
   type ConversationRunDetail,
   type ConversationRun,
   type ConversationSession,
@@ -1653,13 +1655,18 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       }
     }
     const canFork =
-      codexSidechat && conversation.sidechatOrigin === 'hh' && options.runtimes.forkSidechat;
+      conversation.purpose === 'history' &&
+      conversation.sidechatOrigin === 'hh' &&
+      configuredProfile &&
+      options.runtimes.forkSidechat &&
+      options.runtimes.sidechatForkCapabilities?.(context, profileId)?.throughTurn;
     const forkableRuns = new Set<string>();
     if (canFork) {
       for (const { run, session, events } of details) {
         if (
           run.status === 'succeeded' &&
-          session.kind === 'codex' &&
+          session.kind === kind &&
+          session.profileId === profileId &&
           events.some((event) => event.nativeRunId)
         )
           forkableRuns.add(run.runId);
@@ -2548,81 +2555,71 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     input: import('@hi-harness/contracts').ForkSidechatInput,
     key: string,
   ) {
-    const existing = await options.storage.transaction(
-      context,
-      async (tx) => (await tx.get<string>('conversation-creations', key))?.value,
-    );
-    if (existing) return (await snapshot(context, existing))!;
-    const source = await conversations.snapshot(context, input.conversationId, {
-      messageId: input.messageId,
-      includeRunDetails: false,
+    const result = await forkOnce(options.storage, context, input, key, async (reserve) => {
+      const { messageId } = input;
+      const whole = messageId === undefined;
+      const source = whole
+        ? await conversations.runtimeState(context, input.conversationId, { messageLimitIfIdle: 1 })
+        : await conversations.snapshot(context, input.conversationId, {
+            messageId,
+            includeRunDetails: false,
+          });
+      if (whole && source.turns.length)
+        throw new ApplicationError('sidechat_running', 'Wait for the side chat to finish');
+      const view = source.conversations.find(
+        (item) => item.conversationId === input.conversationId,
+      );
+      const end = source.messages[0];
+      const runId = end?.forkSourceRunId ?? end?.originRunId;
+      if (
+        view?.purpose !== 'history' ||
+        view.sidechatOrigin !== 'hh' ||
+        !view.runtimeProfileId ||
+        !options.runtimes.forkSidechat ||
+        !options.runtimes.sidechatForkCapabilities?.(context, view.runtimeProfileId)?.[
+          whole ? 'whole' : 'throughTurn'
+        ] ||
+        !end ||
+        end.role !== 'assistant' ||
+        end.displayText === '' ||
+        end.userInputRequest ||
+        !runId
+      )
+        throw new ApplicationError('invalid_request', 'Side chat fork point is unavailable');
+      const { detail } = await load(context, runId);
+      const lastTurnId = whole
+        ? undefined
+        : (detail.events.find((event) => event.nativeRunId)?.nativeRunId ?? undefined);
+      if (
+        (!whole && !lastTurnId) ||
+        detail.run.status !== 'succeeded' ||
+        detail.session.kind !== profile(context, view.runtimeProfileId).kind ||
+        detail.session.profileId !== view.runtimeProfileId ||
+        (!end.forkSourceRunId && detail.run.conversationId !== input.conversationId)
+      )
+        throw new ApplicationError('conflict', 'Side chat turn is not available');
+      // A branch with only inherited messages has its own native session.
+      // Copy that session, even if its parent has since received more turns.
+      const session =
+        whole && end.forkSourceRunId && view.historySession
+          ? { ...view.historySession, kind: detail.session.kind }
+          : detail.session;
+      const nativeId = await options.runtimes.forkSidechat(context, session, lastTurnId, () =>
+        reserve(end),
+      );
+      if (!nativeId || nativeId === session.nativeSessionId)
+        throw new ApplicationError('unknown_outcome', 'Invalid fork identity');
+      return { nativeId, messageId: end.messageId };
     });
-    const view = source.conversations.find((item) => item.conversationId === input.conversationId);
-    const end = source.messages[0];
-    const runId = end?.forkSourceRunId ?? end?.originRunId;
-    if (
-      view?.purpose !== 'history' ||
-      view.sidechatOrigin !== 'hh' ||
-      !view.runtimeProfileId ||
-      profile(context, view.runtimeProfileId).kind !== 'codex' ||
-      !options.runtimes.forkSidechat ||
-      !end ||
-      end.role !== 'assistant' ||
-      end.displayText === '' ||
-      end.userInputRequest ||
-      !runId
-    )
-      throw new ApplicationError('invalid_request', 'Select a completed Codex side chat reply');
-    const { detail } = await load(context, runId);
-    const lastTurnId = detail.events.find((event) => event.nativeRunId)?.nativeRunId;
-    if (
-      !lastTurnId ||
-      detail.run.status !== 'succeeded' ||
-      detail.session.kind !== 'codex' ||
-      detail.session.profileId !== view.runtimeProfileId ||
-      (!end.forkSourceRunId && detail.run.conversationId !== input.conversationId)
-    )
-      throw new ApplicationError('conflict', 'Codex turn is not available');
-    // Codex cannot look up a thread/fork by our request ID. Only the transaction
-    // that creates the intent may dispatch it, even across Runtime restarts.
-    const unconfirmed = new ApplicationError('unknown_outcome', 'Could not confirm the Codex fork');
-    const intent = await options.storage.transaction(context, async (tx) => {
-      const saved = await tx.get<string>('conversation-creations', key);
-      if (saved) return { state: 'saved', id: saved.value } as const;
-      const previous = await tx.get<{ nativeId?: string }>('sidechat-fork-intents', key);
-      if (previous) {
-        if (!previous.value.nativeId) throw unconfirmed;
-        return { state: 'confirmed', id: previous.value.nativeId } as const;
-      }
-      const row = await tx.put('sidechat-fork-intents', {
-        id: key,
-        expectedRevision: null,
-        value: {},
-      });
-      return { state: 'dispatch', revision: row.revision } as const;
-    });
-    if (intent.state === 'saved') return (await snapshot(context, intent.id))!;
-    let nativeId: string;
-    if (intent.state === 'confirmed') nativeId = intent.id;
-    else {
-      try {
-        const id = await options.runtimes.forkSidechat(context, detail.session, lastTurnId);
-        if (!id || id === detail.session.nativeSessionId) throw unconfirmed;
-        // Commit the confirmed ID separately so a failed transcript copy can
-        // be retried without creating another native thread.
-        await options.storage.transaction(context, (tx) =>
-          tx.put('sidechat-fork-intents', {
-            id: key,
-            expectedRevision: intent.revision,
-            value: { nativeId: id },
-          }),
-        );
-        nativeId = id;
-      } catch {
-        throw unconfirmed;
-      }
-    }
-    const id = await conversations.saveSidechatFork(context, input, key, nativeId);
+    const id =
+      'conversationId' in result
+        ? result.conversationId
+        : await conversations.saveSidechatFork(
+            context,
+            { ...input, messageId: result.messageId },
+            key,
+            result.nativeId,
+          );
     return (await snapshot(context, id))!;
   }
   const chat: ChatService = traceServiceObject<ChatService>('conversation.chat', {
@@ -2647,7 +2644,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         conversations.sidechatConversations(context, page && { ...page, limit: page.limit + 1 }),
         page?.before || page?.archived ? [] : conversations.sidechatFolders(context),
       ]);
-      const sessions: import('@hi-harness/contracts').SidechatSummary[] = [];
+      const sessions: SidechatSummary[] = [];
+      const needsBinding = new Map<string, SidechatSummary>();
       let pendingOrigins = 0;
       const nextCursor =
         page && views.length > page.limit ? views[page.limit - 1]!.conversationId : undefined;
@@ -2679,14 +2677,34 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           await conversations.setSidechatOrigin(context, view.conversationId, origin);
         }
         if (origin !== 'hh') continue;
-        sessions.push({
+        const item: SidechatSummary = {
           conversationId: view.conversationId,
           title: view.title,
           profileId,
           folderId: view.sidechatFolderId ?? null,
           archived: view.sidechatArchived ?? false,
           createdAt: view.createdAt,
-        });
+        };
+        if (
+          options.runtimes.forkSidechat &&
+          options.runtimes.sidechatForkCapabilities?.(context, profileId)?.whole
+        ) {
+          if (view.historySession) item.canCopy = true;
+          else needsBinding.set(view.conversationId, item);
+        }
+        sessions.push(item);
+      }
+      // Exclude empty drafts with one page-scoped read, without fetching chat transcripts.
+      if (needsBinding.size) {
+        const bindings = await options.storage.transaction(context, (tx) =>
+          tx.getMany<ConversationSession[]>(sessionsCollection, [...needsBinding.keys()]),
+        );
+        for (const { id, value } of bindings) {
+          const item = needsBinding.get(id);
+          const last = value.at(-1);
+          if (item && last?.nativeSessionId && last.profileId === item.profileId)
+            item.canCopy = true;
+        }
       }
       sessions.sort(
         (a, b) =>

@@ -58,13 +58,13 @@ Under **Settings → Models → Side chat title model**, you can pick a lightwei
 
 ## Fork a side chat
 
-Right-click a side chat that uses Codex and choose **Fork side chat** to continue from its latest completed reply. To branch earlier, hover over a specific reply and select **Fork side chat from here** in the action row below it. Later messages stay in the original chat.
+Right-click a side chat and select **Copy current chat** to copy the entire conversation. To start from an earlier point, hover over a reply and select **Fork from here** below it. Messages after that reply stay in the original chat.
 
 The new chat opens automatically with a numbered name such as “Website design (2)”. Use **…** next to the chat to rename it at any time. The **Continued from chat** divider marks the end of the inherited history. Select it to open the original chat.
 
-The two chats share the workspace. Forking does not revert files, goals, scheduled tasks, or messages sent to other apps. The action requires a saved Codex turn in a hi harness side chat and a Codex version that supports forking through a specific turn.
+Each harness adapter declares the two actions separately. Codex currently supports both. Wait for the current reply to finish before copying a chat. The two chats share the workspace. Forking does not revert files, goals, scheduled tasks, or messages sent to other apps.
 
-If hi harness cannot confirm that Codex created the branch, check your Codex history before starting another fork. Retrying the same request will not create a second branch.
+If hi harness cannot confirm whether a branch was created, check your harness history. Retrying the same request will not create a second branch. Select **Start a new branch** only if you have checked the history and want to send a new request.
 
 ## Antigravity permissions
 

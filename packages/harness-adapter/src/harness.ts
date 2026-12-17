@@ -346,7 +346,9 @@ export class Harness {
   async forkConversation(
     nativeId: string,
     options: SessionOptions & { lastTurnId?: string } = {},
+    beforeDispatch?: () => Promise<void>,
   ): Promise<Session> {
+    if (!nativeId?.trim()) throw new Error('Missing native fork source');
     if (options.lastTurnId !== undefined && !options.lastTurnId.trim())
       throw new Error('Missing native fork boundary');
     await this.requireAction('forkConversation', { nativeSessionId: nativeId, options });
@@ -355,7 +357,7 @@ export class Harness {
       this.driver.expectSessionVersion(nativeId, options.expectedNativeSessionVersion);
     }
     return this.observer.async('api.session.fork', {}, () =>
-      this.createSessionInternal(options, nativeId, options.lastTurnId),
+      this.createSessionInternal(options, nativeId, options.lastTurnId, beforeDispatch),
     );
   }
   /** Copies visible transcript data into a new target session. Does not execute either session. */
@@ -1034,6 +1036,7 @@ export class Harness {
     options: SessionOptions,
     forkFrom?: string,
     lastTurnId?: string,
+    beforeDispatch?: () => Promise<void>,
   ): Promise<Session> {
     this.active();
     const { snapshot, extensions } = this.configuration(options);
@@ -1045,10 +1048,15 @@ export class Harness {
       const nativeId = await this.observer.async(
         forkFrom === undefined ? 'native.session.create' : 'native.session.fork',
         { 'hh.session.id': id },
-        () =>
-          forkFrom === undefined
-            ? this.driver.create(structuredClone(snapshot))
-            : this.driver.fork!(forkFrom, structuredClone(snapshot), lastTurnId),
+        async () => {
+          const config = structuredClone(snapshot);
+          if (forkFrom === undefined) return this.driver.create(config);
+          if (!beforeDispatch) return this.driver.fork!(forkFrom, config, lastTurnId);
+          if (!this.driver.prepareFork) throw new Error('Native fork preparation unavailable');
+          const dispatch = await this.driver.prepareFork(forkFrom, config, lastTurnId);
+          await beforeDispatch();
+          return dispatch();
+        },
       );
       if (!nativeId) throw new Error('Missing native session identity');
       const session = {

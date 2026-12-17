@@ -1045,6 +1045,10 @@ export function createRuntimeHost(
         .filter((profile) => permitted(context, profile) && supportsSidechat(profile))
         .map(({ profileId, kind }) => ({ profileId, kind }));
     },
+    sidechatForkCapabilities(context, profileId) {
+      const profile = authorized(context, profileId);
+      return supportsSidechat(profile) ? profile.sidechatForks : undefined;
+    },
     historySources(context) {
       assertDataScope(context.scope);
       if (closed) throw new Error('runtime_host_closed');
@@ -1062,9 +1066,14 @@ export function createRuntimeHost(
       const page = await harness.searchHistory(input);
       return { ...page, items: page.items.map(productHistorySession) };
     },
-    async forkSidechat(context, session, lastTurnId) {
-      const profile = historyProfile(context, session.profileId);
-      if (profile.kind !== 'codex' || !supportsSidechat(profile))
+    async forkSidechat(context, session, lastTurnId, beforeDispatch) {
+      const profile = authorized(context, session.profileId);
+      if (
+        profile.kind !== session.kind ||
+        !supportsSidechat(profile) ||
+        !profile.sidechatForks?.[lastTurnId === undefined ? 'whole' : 'throughTurn'] ||
+        typeof beforeDispatch !== 'function'
+      )
         throw new ApplicationError('invalid_request', 'This runtime cannot fork side chats');
       // Unsubscribing alone can leave the fork's writer lock in the app-server.
       // Own a short-lived connection so neither the shared history reader nor
@@ -1080,16 +1089,29 @@ export function createRuntimeHost(
         const { harness } = connection;
         const { nativeSessionId, nativeSessionVersion } = session;
         const { inheritedTools } = await harness.describeActions({ nativeSessionId });
-        const branch = await harness.forkConversation(nativeSessionId, {
-          purpose: 'sidechat',
-          toolNames: inheritedTools?.map((tool) => tool.name) ?? [],
-          lastTurnId,
-          ...(nativeSessionVersion && { expectedNativeSessionVersion: nativeSessionVersion }),
-        });
-        await harness.closeSession(branch.id);
+        const branch = await harness.forkConversation(
+          nativeSessionId,
+          {
+            purpose: 'sidechat',
+            toolNames: inheritedTools?.map((tool) => tool.name) ?? [],
+            ...(lastTurnId !== undefined && { lastTurnId }),
+            ...(nativeSessionVersion && { expectedNativeSessionVersion: nativeSessionVersion }),
+          },
+          beforeDispatch,
+        );
+        // Cleanup cannot undo a confirmed native fork. Preserve its identity for binding.
+        try {
+          await harness.closeSession(branch.id);
+        } catch {
+          startupLog.warn('runtime.sidechat.fork_cleanup_failed', { resource: 'session' });
+        }
         return branch.nativeId;
       } finally {
-        await connection.close();
+        try {
+          await connection.close();
+        } catch {
+          startupLog.warn('runtime.sidechat.fork_cleanup_failed', { resource: 'connection' });
+        }
       }
     },
     async readHistorySession(context, profileId, nativeId, cursor, limit) {

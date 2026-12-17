@@ -1539,7 +1539,11 @@ export function ChatView({
           : historyPage,
       onSnapshot(next) {
         if (current() && !selectionPending.current) {
-          if (next.purpose === 'history' && chatRef.current?.title !== next.title)
+          if (
+            next.purpose === 'history' &&
+            (chatRef.current?.title !== next.title ||
+              (!chatRef.current?.nativeSessionId && next.nativeSessionId))
+          )
             window.dispatchEvent(new Event('hh-sidechats-changed'));
           const profileChanged = chatRef.current?.profileId !== next.profileId;
           const previousModel = chatRef.current?.model;
@@ -3357,7 +3361,6 @@ export function ChatView({
                     agentName={agentName}
                     enabled={quoteEnabled}
                     extraAction={
-                      historyKind === 'codex' &&
                       message.canFork &&
                       onOpenSidechat &&
                       chat && (
@@ -3367,7 +3370,7 @@ export function ChatView({
                           disabled={fork.busy}
                           aria-label={t('desktop.chat.fork')}
                           aria-description={t('desktop.chat.forkDescription')}
-                          onClick={() => void fork.open(chat.conversationId, message.id)}
+                          onClick={() => void fork.create(chat.conversationId, message.id)}
                         >
                           <ForkIcon />
                           <UiTooltip className="hh-inline-tooltip" aria-hidden="true">
@@ -3445,7 +3448,7 @@ export function ChatView({
                   className="sidechat-fork-origin"
                   data-ui-tooltip={t('desktop.chat.openParent')}
                   disabled={fork.busy}
-                  onClick={() => void fork.open(message.forkedFromConversationId!)}
+                  onClick={() => void fork.openParent(message.forkedFromConversationId!)}
                 >
                   <ForkIcon />
                   {t('desktop.chat.forkOrigin')}

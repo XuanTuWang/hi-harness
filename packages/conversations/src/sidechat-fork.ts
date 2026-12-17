@@ -1,0 +1,68 @@
+import {
+  ApplicationError,
+  type ForkSidechatInput,
+  type MessageView,
+  type RequestContext,
+} from '@hi-harness/contracts';
+import type { RuntimeConversationOptions } from './chat-api.js';
+
+type ConfirmedFork = { nativeId: string; messageId: string };
+
+// Native fork APIs may not accept an idempotency key. Only the caller that
+// records the dispatch may send it, including across Runtime restarts.
+export async function forkOnce(
+  storage: RuntimeConversationOptions['storage'],
+  context: RequestContext,
+  input: ForkSidechatInput,
+  key: string,
+  create: (reserve: (end: MessageView) => Promise<void>) => Promise<ConfirmedFork>,
+): Promise<ConfirmedFork | { conversationId: string }> {
+  const unconfirmed = new ApplicationError(
+    'unknown_outcome',
+    'Could not confirm the side chat fork',
+  );
+  const previous = await storage.transaction(context, async (tx) => {
+    const saved = await tx.get<string>('conversation-creations', key);
+    if (saved) return { conversationId: saved.value };
+    const intent = await tx.get<Partial<ConfirmedFork>>('sidechat-fork-intents', key);
+    if (!intent) return;
+    const { nativeId, messageId = input.messageId } = intent.value;
+    if (!nativeId || !messageId) throw unconfirmed;
+    return { nativeId, messageId };
+  });
+  if (previous) return previous;
+
+  let revision: number | undefined;
+  try {
+    const result = await create(async (end) => {
+      // Connect and validate first. A failure before this transaction commits
+      // leaves the request free to retry with its original key.
+      revision = await storage.transaction(context, async (tx) => {
+        if (await tx.get('conversation-creations', key))
+          throw new ApplicationError('conflict', 'Side chat fork already saved');
+        if (
+          input.messageId === undefined &&
+          (await tx.lastConversationMessageSeq(input.conversationId)) !== end.seq
+        )
+          throw new ApplicationError('conflict', 'Side chat changed while preparing the copy');
+        const row = await tx.put('sidechat-fork-intents', {
+          id: key,
+          expectedRevision: null,
+          value: { messageId: end.messageId },
+        });
+        return row.revision;
+      });
+    });
+    if (revision === undefined) throw new ApplicationError('internal', 'Missing fork intent');
+    // Save the native ID and original boundary before copying the transcript.
+    // A local save failure can then be retried even if the source has grown.
+    const expectedRevision = revision;
+    await storage.transaction(context, (tx) =>
+      tx.put('sidechat-fork-intents', { id: key, expectedRevision, value: result }),
+    );
+    return result;
+  } catch (error) {
+    if (revision === undefined) throw error;
+    throw unconfirmed;
+  }
+}

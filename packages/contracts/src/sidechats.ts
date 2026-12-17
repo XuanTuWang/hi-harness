@@ -8,7 +8,8 @@ const name = z.string().trim().min(1).max(120);
 export const ForkSidechatSchema = z.strictObject({
   action: z.literal('fork'),
   conversationId: id,
-  messageId: id,
+  /** Omit to copy the entire chat. Otherwise fork through this saved reply. */
+  messageId: id.optional(),
   requestId: z.uuid(),
   title: name.optional(),
 });
@@ -42,6 +43,7 @@ export interface SidechatFolder {
 }
 export interface SidechatSummary {
   conversationId: string;
+  canCopy?: true;
   title: string;
   profileId: string;
   folderId: string | null;
