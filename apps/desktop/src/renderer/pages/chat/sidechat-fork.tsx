@@ -59,9 +59,12 @@ export function useSidechatFork(
         result = await client.get(conversationId);
       }
       if (mounted.current) onOpen(result);
-    } catch {
-      if (mounted.current)
-        setError(t(messageId ? 'desktop.chat.forkFailed' : 'desktop.sidechats.openFailed'));
+    } catch (cause) {
+      if (!mounted.current) return;
+      if (!messageId) setError(t('desktop.sidechats.openFailed'));
+      else if (cause instanceof Error && cause.message === 'unknown_outcome')
+        setError(t('desktop.chat.forkUnconfirmed'));
+      else setError(t('desktop.chat.forkFailed'));
     } finally {
       if (mounted.current) setBusy(false);
     }

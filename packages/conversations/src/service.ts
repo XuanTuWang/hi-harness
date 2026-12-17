@@ -1853,6 +1853,7 @@ export function createManagedConversationService(
         if (input.title !== undefined)
           await state.put('sidechat-title-policy', conversationId, 'manual');
         await state.insert('conversation-creations', creationKey, conversationId);
+        await state.tx.delete('sidechat-fork-intents', creationKey);
         await writeRuntimeSelection(
           state.tx,
           {

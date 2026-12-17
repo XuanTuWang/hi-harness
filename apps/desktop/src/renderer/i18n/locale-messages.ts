@@ -3096,6 +3096,8 @@ export const zhCN = {
   'desktop.chat.forkOrigin': '从聊天中继续',
   'desktop.chat.openParent': '打开原会话',
   'desktop.chat.forkFailed': '未能打开分支。请检查 Codex 版本和原会话后重试。',
+  'desktop.chat.forkUnconfirmed':
+    '无法确认分支是否已创建。请先在 Codex 中查看会话记录，避免重复创建。',
   'desktop.chat.recalledMemories.one': '本轮记忆 · 1 条',
   'desktop.chat.recalledMemories.many': '本轮记忆 · {count} 条',
   'desktop.chat.recalledMemories.listLabel': '本轮对话的记忆',
@@ -6890,6 +6892,8 @@ export const en = {
   'desktop.chat.openParent': 'Open original chat',
   'desktop.chat.forkFailed':
     'Could not open the fork. Check your Codex version and the original chat, then retry.',
+  'desktop.chat.forkUnconfirmed':
+    'Could not confirm whether the branch was created. Check your Codex history before creating another branch.',
   'desktop.chat.recalledMemories.one': '1 memory in context',
   'desktop.chat.recalledMemories.many': '{count} memories in context',
   'desktop.chat.recalledMemories.listLabel': 'Memories in context for this turn',

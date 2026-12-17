@@ -2583,9 +2583,45 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       (!end.forkSourceRunId && detail.run.conversationId !== input.conversationId)
     )
       throw new ApplicationError('conflict', 'Codex turn is not available');
-    const nativeId = await options.runtimes.forkSidechat(context, detail.session, lastTurnId);
-    if (!nativeId || nativeId === detail.session.nativeSessionId)
-      throw new ApplicationError('conflict', 'Expected a new Codex thread');
+    // Codex cannot look up a thread/fork by our request ID. Only the transaction
+    // that creates the intent may dispatch it, even across Runtime restarts.
+    const unconfirmed = new ApplicationError('unknown_outcome', 'Could not confirm the Codex fork');
+    const intent = await options.storage.transaction(context, async (tx) => {
+      const saved = await tx.get<string>('conversation-creations', key);
+      if (saved) return { state: 'saved', id: saved.value } as const;
+      const previous = await tx.get<{ nativeId?: string }>('sidechat-fork-intents', key);
+      if (previous) {
+        if (!previous.value.nativeId) throw unconfirmed;
+        return { state: 'confirmed', id: previous.value.nativeId } as const;
+      }
+      const row = await tx.put('sidechat-fork-intents', {
+        id: key,
+        expectedRevision: null,
+        value: {},
+      });
+      return { state: 'dispatch', revision: row.revision } as const;
+    });
+    if (intent.state === 'saved') return (await snapshot(context, intent.id))!;
+    let nativeId: string;
+    if (intent.state === 'confirmed') nativeId = intent.id;
+    else {
+      try {
+        const id = await options.runtimes.forkSidechat(context, detail.session, lastTurnId);
+        if (!id || id === detail.session.nativeSessionId) throw unconfirmed;
+        // Commit the confirmed ID separately so a failed transcript copy can
+        // be retried without creating another native thread.
+        await options.storage.transaction(context, (tx) =>
+          tx.put('sidechat-fork-intents', {
+            id: key,
+            expectedRevision: intent.revision,
+            value: { nativeId: id },
+          }),
+        );
+        nativeId = id;
+      } catch {
+        throw unconfirmed;
+      }
+    }
     const id = await conversations.saveSidechatFork(context, input, key, nativeId);
     return (await snapshot(context, id))!;
   }

@@ -117,8 +117,6 @@ function sidebar(t, client) {
   return {
     render,
     opened,
-    row: () => find(tree, (node) => node.props?.className === 'sidechat-open').props,
-    contextMenu: () => find(tree, (node) => node.type?.name === 'SidechatMenu')?.props,
     changed: () => events.dispatchEvent(new Event('hh-sidechats-changed')),
     menu: () => find(tree, (node) => node.type === 'SidechatCreateMenu').props,
     editor: () => find(tree, (node) => node.type?.name === 'SidechatEditor')?.props,
@@ -144,47 +142,6 @@ const workspace = (title) => ({
         },
       ]
     : [],
-});
-
-test('retrying a sidebar fork reuses the request and opens only the confirmed branch', async (t) => {
-  const writes = [];
-  const ui = sidebar(t, {
-    sidechats: async () => workspace('Plan'),
-    forkSidechat: async (input) => {
-      writes.push({ ...input });
-      if (writes.length === 1) throw new Error('response lost');
-      return { conversationId: 'branch' };
-    },
-  });
-  const rect = Object.getOwnPropertyDescriptor(globalThis, 'DOMRect');
-  Object.defineProperty(globalThis, 'DOMRect', { configurable: true, value: class {} });
-  t.after(() => {
-    if (rect) Object.defineProperty(globalThis, 'DOMRect', rect);
-    else delete globalThis.DOMRect;
-  });
-  ui.render();
-  await tick();
-  ui.render();
-  for (let attempt = 0; attempt < 2; attempt++) {
-    ui.row().onContextMenu({
-      currentTarget: { getBoundingClientRect: () => ({ left: 0, bottom: 0 }) },
-      preventDefault() {},
-    });
-    ui.render();
-    const menu = ui.contextMenu();
-    assert.equal(menu.codex, true);
-    menu.close();
-    menu.branch('reply');
-    await tick();
-    ui.render();
-    if (attempt === 0) assert.deepEqual(ui.opened, []);
-  }
-  assert.equal(writes.length, 2);
-  assert.equal(writes[0].conversationId, 'existing');
-  assert.equal(writes[0].messageId, 'reply');
-  assert.ok(writes[0].requestId);
-  assert.deepEqual(writes[1], writes[0]);
-  assert.deepEqual(ui.opened, [{ conversationId: 'branch' }]);
 });
 
 test('New chat skips Pi without a usable model and offers it after configuration', async (t) => {
