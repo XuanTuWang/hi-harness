@@ -26,12 +26,51 @@ export function ForkIcon() {
   );
 }
 
+// A chat view is unmounted on navigation. Keep only pending request IDs in
+// this tab, scoped to the account and agent, never message content.
+const pendingByClient = new WeakMap<object, Map<string, string>>();
+function pendingRequest(client: object, key: string, replace: boolean) {
+  let pending = pendingByClient.get(client);
+  if (!pending) {
+    pending = new Map();
+    pendingByClient.set(client, pending);
+  }
+  let id = replace ? undefined : pending.get(key);
+  if (!replace && !id) {
+    try {
+      id = window.sessionStorage?.getItem(key) ?? undefined;
+    } catch {
+      // Storage can be unavailable in embedded views.
+    }
+  }
+  const requestId = id ?? crypto.randomUUID();
+  pending.set(key, requestId);
+  try {
+    window.sessionStorage?.setItem(key, requestId);
+  } catch {
+    // The in-memory entry still survives switching chats.
+  }
+  return {
+    requestId,
+    confirm() {
+      if (pending.get(key) !== requestId) return;
+      pending.delete(key);
+      try {
+        if (window.sessionStorage?.getItem(key) === requestId)
+          window.sessionStorage.removeItem(key);
+      } catch {
+        // Storage is optional.
+      }
+    },
+  };
+}
+
 export function useSidechatFork(
   client: ReturnType<typeof createChatClient>,
   onOpen?: (snapshot: ChatSnapshot) => void,
+  scopeKey = '',
 ) {
   const mounted = useRef(true);
-  const requests = useRef(new Map<string, string>());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ message: MessageKey; unconfirmed?: ForkTarget }>();
   useEffect(() => {
@@ -50,11 +89,11 @@ export function useSidechatFork(
         result = await client.get(target);
       } else {
         // Only explicit recovery can replace a pending request, even after switching chats.
-        const key = JSON.stringify([target.conversationId, target.messageId]);
-        const requestId = (startNew ? undefined : requests.current.get(key)) ?? crypto.randomUUID();
-        requests.current.set(key, requestId);
-        result = await client.forkSidechat({ ...target, requestId });
-        requests.current.delete(key);
+        const key =
+          'hh.pendingFork:' + JSON.stringify([scopeKey, target.conversationId, target.messageId]);
+        const request = pendingRequest(client, key, startNew);
+        result = await client.forkSidechat({ ...target, requestId: request.requestId });
+        if (mounted.current) request.confirm();
         window.dispatchEvent(new Event('hh-sidechats-changed'));
       }
       if (mounted.current) onOpen(result);

@@ -1871,7 +1871,7 @@ export function ChatView({
       }
     }
   }
-  const fork = useSidechatFork(client, onOpenSidechat);
+  const fork = useSidechatFork(client, onOpenSidechat, scopeKey);
   const sidechatRunRows = new Map<string, ChatSnapshot['messages'][number]>();
   if (historyKind) {
     const runIds = new Set(chat?.runs?.map((run) => run.runId));
@@ -3362,6 +3362,9 @@ export function ChatView({
                     enabled={quoteEnabled}
                     extraAction={
                       message.canFork &&
+                      selectedProfile?.availability !== 'unavailable' &&
+                      selectedProfile?.capabilities?.actions?.forkConversation?.available !==
+                        false &&
                       onOpenSidechat &&
                       chat && (
                         <button

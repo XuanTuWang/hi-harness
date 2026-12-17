@@ -67,6 +67,7 @@ export function SidechatRuntimePlaceholder({ onConfigure }: { onConfigure?: () =
 
 export function Sidechats({
   client,
+  scopeKey,
   visible,
   query,
   onQueryChange,
@@ -77,6 +78,7 @@ export function Sidechats({
   children,
 }: {
   client: Client;
+  scopeKey?: string;
   visible: boolean;
   query: string;
   onQueryChange(value: string): void;
@@ -110,11 +112,15 @@ export function Sidechats({
     anchor: HTMLButtonElement;
     point: DOMRect;
   }>();
-  const fork = useSidechatFork(client, (chat) => {
-    onQueryChange('');
-    setShowArchived(false);
-    onOpen(chat);
-  });
+  const fork = useSidechatFork(
+    client,
+    (chat) => {
+      onQueryChange('');
+      setShowArchived(false);
+      onOpen(chat);
+    },
+    scopeKey,
+  );
   useEffect(() => {
     if (!visible) setMenu(undefined);
   }, [visible]);

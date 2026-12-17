@@ -51,7 +51,7 @@ export interface MessageView {
   eventReference?: import('./event.js').MessageEventReference;
   createdAt: string;
   originRunId?: string;
-  /** Provenance for branching again from an inherited reply, never a live run binding. */
+  /** Groups inherited questions and replies by their original run, never a live run binding. */
   forkSourceRunId?: string;
   /** Only the final inherited reply links to the immediate parent side chat. */
   forkedFromConversationId?: string;

@@ -2298,6 +2298,7 @@ function PersonalAgentApp({
           >
             <Sidechats
               key={scopeKey + ':' + harnessRevision}
+              scopeKey={scopeKey}
               client={client}
               visible={showChatSessions}
               query={sessionQuery}

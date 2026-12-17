@@ -1662,6 +1662,24 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       options.runtimes.sidechatForkCapabilities?.(context, profileId)?.throughTurn;
     const forkableRuns = new Set<string>();
     if (canFork) {
+      // Inherited replies reference runs in another chat. Check ownership in
+      // one batch for the visible page, just as dispatch checks the chosen run.
+      const sourceIds = [
+        ...new Set(
+          state.messages.flatMap((m) =>
+            m.conversationId === id && m.role === 'assistant' && m.forkSourceRunId
+              ? [m.forkSourceRunId]
+              : [],
+          ),
+        ),
+      ];
+      if (sourceIds.length) {
+        const sources = await options.storage.transaction(context, (tx) =>
+          tx.getMany<NativeRecord>(records, sourceIds),
+        );
+        for (const { id, value } of sources)
+          if (value.principalId === context.principalId) forkableRuns.add(id);
+      }
       for (const { run, session, events } of details) {
         if (
           run.status === 'succeeded' &&
@@ -1712,7 +1730,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           ...(canFork &&
             m.role === 'assistant' &&
             !m.userInputRequest &&
-            (m.forkSourceRunId || (m.originRunId && forkableRuns.has(m.originRunId))) && {
+            (m.forkSourceRunId
+              ? forkableRuns.has(m.forkSourceRunId)
+              : m.originRunId && forkableRuns.has(m.originRunId)) && {
               canFork: true as const,
             }),
           ...(m.clientMessageId ? { clientMessageId: m.clientMessageId } : {}),
@@ -2571,14 +2591,15 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       );
       const end = source.messages[0];
       const runId = end?.forkSourceRunId ?? end?.originRunId;
+      const forks = view?.runtimeProfileId
+        ? options.runtimes.sidechatForkCapabilities?.(context, view.runtimeProfileId)
+        : undefined;
       if (
         view?.purpose !== 'history' ||
         view.sidechatOrigin !== 'hh' ||
         !view.runtimeProfileId ||
         !options.runtimes.forkSidechat ||
-        !options.runtimes.sidechatForkCapabilities?.(context, view.runtimeProfileId)?.[
-          whole ? 'whole' : 'throughTurn'
-        ] ||
+        !forks?.[whole ? 'whole' : 'throughTurn'] ||
         !end ||
         end.role !== 'assistant' ||
         end.displayText === '' ||
@@ -2587,9 +2608,13 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       )
         throw new ApplicationError('invalid_request', 'Side chat fork point is unavailable');
       const { detail } = await load(context, runId);
-      const lastTurnId = whole
-        ? undefined
-        : (detail.events.find((event) => event.nativeRunId)?.nativeRunId ?? undefined);
+      // Another client can append native turns without updating this chat. Pin a
+      // whole copy to its visible end when the driver supports a turn boundary.
+      // Inherited runs belong to the ancestor, not the branch's own session.
+      const lastTurnId =
+        whole && (end.forkSourceRunId || !forks.throughTurn)
+          ? undefined
+          : (detail.events.find((event) => event.nativeRunId)?.nativeRunId ?? undefined);
       if (
         (!whole && !lastTurnId) ||
         detail.run.status !== 'succeeded' ||
