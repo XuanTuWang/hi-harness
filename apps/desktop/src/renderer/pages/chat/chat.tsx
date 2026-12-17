@@ -1,3 +1,5 @@
+import { UiTooltip } from '../../ui/ui-tooltip.js';
+import { ForkIcon, useSidechatFork } from './sidechat-fork.js';
 import { SpeechInput } from './speech-input.js';
 import { selectRuntimeModel } from '@hi-harness/contracts/model';
 import type { MessageKey } from '../../i18n/locale-messages.js';
@@ -874,6 +876,7 @@ export function ChatView({
   onDraftChange,
   goal,
   onOpenGoal,
+  onOpenSidechat,
   goalState,
   initialChat,
   openingMessage,
@@ -909,6 +912,7 @@ export function ChatView({
   harnessRevision: number;
   goal?: { goalId: string; title: string };
   onOpenGoal?(): void;
+  onOpenSidechat?(snapshot: ChatSnapshot): void;
   goalState?: GoalSummary['state'];
   initialChat?: ChatSnapshot;
   composerDrafts?: ConversationDrafts;
@@ -1863,6 +1867,7 @@ export function ChatView({
       }
     }
   }
+  const fork = useSidechatFork(client, onOpenSidechat);
   const sidechatRunRows = new Map<string, ChatSnapshot['messages'][number]>();
   if (historyKind) {
     const runIds = new Set(chat?.runs?.map((run) => run.runId));
@@ -3201,6 +3206,7 @@ export function ChatView({
           />,
           modelSettingsContainer,
         )}
+      {fork.feedback}
       <div className="chat-header-controls" ref={chatHeader}>
         {historyKind && (
           <div className="sidechat-current-heading">
@@ -3350,6 +3356,26 @@ export function ChatView({
                     message={message}
                     agentName={agentName}
                     enabled={quoteEnabled}
+                    extraAction={
+                      historyKind === 'codex' &&
+                      message.canFork &&
+                      onOpenSidechat &&
+                      chat && (
+                        <button
+                          type="button"
+                          className="quote-icon-button"
+                          disabled={fork.busy}
+                          aria-label={t('desktop.chat.fork')}
+                          aria-description={t('desktop.chat.forkDescription')}
+                          onClick={() => void fork.open(chat.conversationId, message.id)}
+                        >
+                          <ForkIcon />
+                          <UiTooltip className="hh-inline-tooltip" aria-hidden="true">
+                            {t('desktop.chat.fork')}
+                          </UiTooltip>
+                        </button>
+                      )
+                    }
                     footer={
                       message.role === 'assistant' ? (
                         <>
@@ -3412,6 +3438,18 @@ export function ChatView({
                         ))}
                   </QuotableMessage>
                 </div>
+              )}
+              {message.forkedFromConversationId && onOpenSidechat && (
+                <button
+                  type="button"
+                  className="sidechat-fork-origin"
+                  data-ui-tooltip={t('desktop.chat.openParent')}
+                  disabled={fork.busy}
+                  onClick={() => void fork.open(message.forkedFromConversationId!)}
+                >
+                  <ForkIcon />
+                  {t('desktop.chat.forkOrigin')}
+                </button>
               )}
               {message.role === 'user' && queryHints(message.id)}
               {message.userInputReply && (

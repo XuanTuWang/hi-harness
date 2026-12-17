@@ -915,6 +915,7 @@ export class CodexDriver implements DriverPort {
               ...ready,
               semantics: {
                 independentConversation: true,
+                forkThroughTurn: true,
                 isolatedEnvironment: false,
                 acceptsTools: true,
                 tools: 'inherited',
@@ -1284,30 +1285,35 @@ export class CodexDriver implements DriverPort {
       });
     }
   }
-  async fork(nativeId: string, snapshot: Snapshot): Promise<string> {
+  async fork(nativeId: string, snapshot: Snapshot, lastTurnId?: string): Promise<string> {
     const rpc = await this.connected();
     await this.attachThread(nativeId, rpc);
     const settings = this.settings(snapshot);
     delete settings.dynamicTools;
     delete settings.allowProviderModelFallback;
     if (snapshot.cwd === undefined) delete settings.cwd;
-    const result = await rpc.request<{ thread: { id: string } } & NativeThreadSettings>(
-      'thread/fork',
-      {
-        ...settings,
-        ...(await this.shellConfiguration(
-          snapshot.cwd ?? this.options.cwd,
-          snapshot.cwd === undefined ? nativeId : undefined,
-          snapshot.env,
-        )),
-        threadId: nativeId,
-        attachToSource: false,
-        deferGoalContinuation: true,
-        ...(this.options.threadSource ? { threadSource: this.options.threadSource } : {}),
-      },
-    );
+    const result = await rpc.request<
+      { thread: { id: string; turns?: { id: string }[] } } & NativeThreadSettings
+    >('thread/fork', {
+      ...settings,
+      ...(await this.shellConfiguration(
+        snapshot.cwd ?? this.options.cwd,
+        snapshot.cwd === undefined ? nativeId : undefined,
+        snapshot.env,
+      )),
+      threadId: nativeId,
+      ...(lastTurnId && { lastTurnId }),
+      attachToSource: false,
+      deferGoalContinuation: true,
+      ...(this.options.threadSource ? { threadSource: this.options.threadSource } : {}),
+    });
     if (!result.thread.id || result.thread.id === nativeId)
       throw new Error('Native fork did not return an independent session');
+    // Older servers may silently ignore lastTurnId. Never bind a full copy in its place.
+    if (lastTurnId && result.thread.turns?.at(-1)?.id !== lastTurnId) {
+      await rpc.request('thread/unsubscribe', { threadId: result.thread.id });
+      throw new Error('Codex did not confirm the requested fork boundary');
+    }
     const inheritedTools = this.nativeSessionTools.get(nativeId);
     if (inheritedTools) this.nativeSessionTools.set(result.thread.id, inheritedTools);
     this.sessionSettings.set(result.thread.id, {

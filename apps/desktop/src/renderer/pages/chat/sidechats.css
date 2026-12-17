@@ -239,3 +239,15 @@
 .sidechat-list > .sidechat-list-welcome {
   flex: 1;
 }
+
+.sidechat-context-menu {
+  width: min(244px, calc(100vw - 16px));
+}
+.sidechat-context-menu p {
+  border-top: 1px solid var(--separator);
+  margin: 5px 5px 2px;
+  padding: 8px 5px 2px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}

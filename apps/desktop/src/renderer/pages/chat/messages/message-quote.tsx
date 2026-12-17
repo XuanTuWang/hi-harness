@@ -129,6 +129,7 @@ export function QuotableMessage({
   onJump,
   onAddFile,
   footer,
+  extraAction,
   children,
 }: {
   message: ChatMessage;
@@ -139,6 +140,7 @@ export function QuotableMessage({
   onJump: (messageId: string) => void;
   onAddFile?: ((path: string) => void) | undefined;
   footer?: ReactNode;
+  extraAction?: ReactNode;
   children: ReactNode;
 }) {
   const body = useRef<HTMLDivElement>(null);
@@ -354,6 +356,7 @@ export function QuotableMessage({
               {copyLabel}
             </UiTooltip>
           </button>
+          {extraAction}
         </div>
       )}
       <OverlayPresence>

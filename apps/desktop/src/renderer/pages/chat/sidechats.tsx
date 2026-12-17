@@ -1,3 +1,5 @@
+import * as Popover from '@radix-ui/react-popover';
+import { ForkIcon, useSidechatFork } from './sidechat-fork.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Input } from '@heroui/react/input';
@@ -103,6 +105,19 @@ export function Sidechats({
   >(undefined);
   const createVersion = useRef(0);
   const [edit, setEdit] = useState<Edit>();
+  const [menu, setMenu] = useState<{
+    session: SidechatSummary;
+    anchor: HTMLButtonElement;
+    point: DOMRect;
+  }>();
+  const fork = useSidechatFork(client, (chat) => {
+    onQueryChange('');
+    setShowArchived(false);
+    onOpen(chat);
+  });
+  useEffect(() => {
+    if (!visible) setMenu(undefined);
+  }, [visible]);
   const [collapsed, setCollapsed] = useState(new Set<string>());
   const [showArchived, setShowArchived] = useState(false);
   const [dragged, setDragged] = useState<DragItem>();
@@ -420,7 +435,7 @@ export function Sidechats({
       for (const ancestor of folderAncestors(foldersById, session.folderId))
         visibleFolders.add(ancestor.id);
 
-  const canDrag = !creating && !edit && !moving && !moveUnconfirmed;
+  const canDrag = !fork.busy && !creating && !edit && !moving && !moveUnconfirmed;
   const createDisabled = !canDrag || Boolean(dragged);
 
   function finishDrag() {
@@ -531,7 +546,29 @@ export function Sidechats({
           onDragEnd={finishDrag}
           aria-current={selectedId === session.conversationId ? 'page' : undefined}
           data-ui-tooltip={sidechatDisplayTitle(session.title)}
-          disabled={opening}
+          disabled={opening || fork.busy}
+          onContextMenu={(event) => {
+            if (!canDrag) return;
+            event.preventDefault();
+            const anchor = event.currentTarget;
+            const rect = anchor.getBoundingClientRect();
+            const point =
+              event.clientX || event.clientY
+                ? new DOMRect(event.clientX, event.clientY)
+                : new DOMRect(rect.left, rect.bottom);
+            setMenu({ session, anchor, point });
+          }}
+          onKeyDown={(event) => {
+            if (
+              !canDrag ||
+              !(event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))
+            )
+              return;
+            event.preventDefault();
+            const anchor = event.currentTarget;
+            const rect = anchor.getBoundingClientRect();
+            setMenu({ session, anchor, point: new DOMRect(rect.left, rect.bottom) });
+          }}
           onClick={() => void open(session.conversationId)}
         >
           <span>{sidechatDisplayTitle(session.title)}</span>
@@ -650,7 +687,7 @@ export function Sidechats({
             }
           />
         </div>
-        {(creating || moving) && (
+        {(creating || moving || fork.busy) && (
           <p role="status">
             <LoadingLabel>{t('desktop.sidechats.saving')}</LoadingLabel>
           </p>
@@ -735,6 +772,24 @@ export function Sidechats({
           </>
         )}
       </section>
+      {fork.feedback}
+      {menu && visible && (
+        <SidechatMenu
+          key={menu.session.conversationId}
+          client={client}
+          session={menu.session}
+          point={menu.point}
+          anchor={menu.anchor}
+          codex={
+            workspace?.sources.some(
+              (source) => source.profileId === menu.session.profileId && source.kind === 'codex',
+            ) ?? false
+          }
+          close={() => setMenu(undefined)}
+          manage={() => setEdit({ kind: 'session', session: menu.session, anchor: menu.anchor })}
+          branch={(id) => void fork.open(menu.session.conversationId, id)}
+        />
+      )}
       {edit && (
         <SidechatEditor
           key={
@@ -771,6 +826,112 @@ export function Sidechats({
         />
       )}
     </>
+  );
+}
+
+function SidechatMenu({
+  client,
+  session,
+  anchor,
+  point,
+  codex,
+  close,
+  manage,
+  branch,
+}: {
+  client: Client;
+  session: SidechatSummary;
+  anchor: HTMLButtonElement;
+  point: DOMRect;
+  codex: boolean;
+  close(): void;
+  manage(): void;
+  branch(messageId: string): void;
+}) {
+  const [reply, setReply] = useState<string | null>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!codex) return;
+    let active = true;
+    // Inspect only this chat when requested, never every chat while listing the sidebar.
+    void client.get(session.conversationId, 32).then(
+      (chat) => {
+        if (active) setReply(chat.messages.filter((message) => message.canFork).at(-1)?.id ?? null);
+      },
+      () => {
+        if (active) setFailed(true);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [client, session.conversationId, codex]);
+  return (
+    <Popover.Root
+      open
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+    >
+      <Popover.Anchor virtualRef={{ current: { getBoundingClientRect: () => point } }} />
+      <Popover.Portal>
+        <Popover.Content
+          role="menu"
+          className="sidechat-create-menu sidechat-context-menu"
+          aria-label={sidechatDisplayTitle(session.title)}
+          align="start"
+          collisionPadding={8}
+          onCloseAutoFocus={(event) => event.preventDefault()}
+          onEscapeKeyDown={(event) => {
+            event.stopPropagation();
+            anchor.focus({ preventScroll: true });
+          }}
+          onKeyDown={(event) => {
+            if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+            event.preventDefault();
+            const buttons = Array.from(event.currentTarget.querySelectorAll('button'));
+            const last =
+              event.key === 'End' ||
+              (event.key.startsWith('Arrow') && document.activeElement === buttons[0]);
+            buttons.at(last ? -1 : 0)?.focus();
+          }}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              close();
+              manage();
+            }}
+          >
+            <Icon name="edit" />
+            {t('desktop.sidechats.editChat')}
+          </button>
+          {codex && !failed && reply === undefined && (
+            <p role="status">
+              <LoadingLabel>{t('settings.App.loadingSessions')}</LoadingLabel>
+            </p>
+          )}
+          {reply && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  close();
+                  branch(reply);
+                }}
+              >
+                <ForkIcon />
+                {t('desktop.chat.forkLatest')}
+              </button>
+              <p>{t('desktop.chat.forkDescription')}</p>
+            </>
+          )}
+          {failed && <p role="alert">{t('desktop.sidechats.openFailed')}</p>}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
 

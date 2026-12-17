@@ -3089,6 +3089,13 @@ export const zhCN = {
   'desktop.chat.goalComposePlaceholder': '聊聊这个目标，或告诉我需要调整什么。',
   'desktop.chat.loadingCard': '正在加载卡片…',
   'desktop.chat.viewTrace': '查看过程',
+  'desktop.chat.fork': '从这里分支',
+  'desktop.chat.forkLatest': '创建聊天分支',
+  'desktop.chat.forkDescription':
+    '只复制聊天记录，共用工作目录。文件改动、目标、定时任务和已发送的消息不会回滚。',
+  'desktop.chat.forkOrigin': '从聊天中继续',
+  'desktop.chat.openParent': '打开原会话',
+  'desktop.chat.forkFailed': '未能打开分支。请检查 Codex 版本和原会话后重试。',
   'desktop.chat.recalledMemories.one': '本轮记忆 · 1 条',
   'desktop.chat.recalledMemories.many': '本轮记忆 · {count} 条',
   'desktop.chat.recalledMemories.listLabel': '本轮对话的记忆',
@@ -6875,6 +6882,14 @@ export const en = {
   'desktop.chat.goalComposePlaceholder': 'Talk about this goal or tell me what should change.',
   'desktop.chat.loadingCard': 'Loading card…',
   'desktop.chat.viewTrace': 'View run details',
+  'desktop.chat.fork': 'Fork side chat from here',
+  'desktop.chat.forkLatest': 'Fork side chat',
+  'desktop.chat.forkDescription':
+    'Only chat history is copied. Both chats share the workspace. Files, goals, scheduled tasks and sent messages are not rolled back.',
+  'desktop.chat.forkOrigin': 'Continued from chat',
+  'desktop.chat.openParent': 'Open original chat',
+  'desktop.chat.forkFailed':
+    'Could not open the fork. Check your Codex version and the original chat, then retry.',
   'desktop.chat.recalledMemories.one': '1 memory in context',
   'desktop.chat.recalledMemories.many': '{count} memories in context',
   'desktop.chat.recalledMemories.listLabel': 'Memories in context for this turn',

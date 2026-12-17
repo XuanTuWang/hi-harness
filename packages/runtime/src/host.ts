@@ -1062,6 +1062,36 @@ export function createRuntimeHost(
       const page = await harness.searchHistory(input);
       return { ...page, items: page.items.map(productHistorySession) };
     },
+    async forkSidechat(context, session, lastTurnId) {
+      const profile = historyProfile(context, session.profileId);
+      if (profile.kind !== 'codex' || !supportsSidechat(profile))
+        throw new ApplicationError('invalid_request', 'This runtime cannot fork side chats');
+      // Unsubscribing alone can leave the fork's writer lock in the app-server.
+      // Own a short-lived connection so neither the shared history reader nor
+      // the source chat needs to be stopped to release the new thread.
+      const connection = await connect(
+        cachePrefix(context, profile.profileId) + 'fork:' + randomUUID(),
+        context,
+        profile,
+        undefined,
+        true,
+      );
+      try {
+        const { harness } = connection;
+        const { nativeSessionId, nativeSessionVersion } = session;
+        const { inheritedTools } = await harness.describeActions({ nativeSessionId });
+        const branch = await harness.forkConversation(nativeSessionId, {
+          purpose: 'sidechat',
+          toolNames: inheritedTools?.map((tool) => tool.name) ?? [],
+          lastTurnId,
+          ...(nativeSessionVersion && { expectedNativeSessionVersion: nativeSessionVersion }),
+        });
+        await harness.closeSession(branch.id);
+        return branch.nativeId;
+      } finally {
+        await connection.close();
+      }
+    },
     async readHistorySession(context, profileId, nativeId, cursor, limit) {
       const profile = historyProfile(context, profileId);
       const key = cachePrefix(context, profileId) + 'sidechat:' + nativeId;

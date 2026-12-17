@@ -263,6 +263,7 @@ export interface CapabilityDescriptor {
   /** A new conversation and a separate execution environment are different guarantees. */
   semantics?: {
     independentConversation?: boolean;
+    forkThroughTurn?: boolean;
     isolatedEnvironment?: boolean;
     acceptsTools?: boolean;
     modelProvider?: 'fixed';
@@ -301,7 +302,7 @@ export interface ActionAvailability {
   reasons: readonly ActionUnavailableReason[];
 }
 export interface ConversationActionContext extends CapabilityContext {
-  options?: SessionOptions;
+  options?: SessionOptions & { lastTurnId?: string };
 }
 export interface ConversationActions {
   driver: DriverCapabilities;
@@ -415,7 +416,7 @@ export interface DriverPort {
     fingerprintForModel?: (model?: ModelSelection) => string,
   ): Promise<void>;
   /** Create a distinct native conversation preserving the source history. Never start a turn. */
-  fork?(nativeId: string, snapshot: Snapshot): Promise<string>;
+  fork?(nativeId: string, snapshot: Snapshot, lastTurnId?: string): Promise<string>;
   /** Replace the system instructions of an idle native session in place. */
   setSystemPrompt?(nativeId: string, systemPrompt: string): Promise<void>;
   /**

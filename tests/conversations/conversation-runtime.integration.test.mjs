@@ -631,6 +631,8 @@ async function titleFixture(t, { runtimes = fakeRuntimes(), sessionModel, ...opt
     );
   }
   return {
+    chat: bundle.chat,
+    conversationId: id,
     send,
     waitForTurn,
     async finishTurn(text) {
@@ -642,6 +644,57 @@ async function titleFixture(t, { runtimes = fakeRuntimes(), sessionModel, ...opt
       (await bundle.chat.sidechats(owner)).sessions.find((s) => s.conversationId === id).title,
   };
 }
+
+test('forking a finished reply skips later queued inputs and cannot cross account or chat boundaries', async (t) => {
+  const runtimes = fakeRuntimes({ approvals: true });
+  let forks = 0;
+  runtimes.forkSidechat = async (_context, session, nativeTurnId) => {
+    assert.equal(session.kind, 'codex');
+    assert.ok(nativeTurnId);
+    forks++;
+    if (forks === 1) throw new Error('native fork failed');
+    return randomUUID();
+  };
+  const { chat, conversationId, send, waitForTurn } = await titleFixture(t, { runtimes });
+  const first = await send('first question');
+  let queued;
+  try {
+    await waitForTurn(first, 'awaiting_approval');
+    queued = await send('next question');
+    assert.ok((await chat.get(owner, conversationId)).messages.every((m) => !m.canFork));
+  } finally {
+    runtimes.approval.resolve();
+  }
+  await waitForTurn(first, 'succeeded');
+  await waitForTurn(queued, 'succeeded');
+  const source = await chat.get(owner, conversationId);
+  const boundary = source.messages.find((m) => m.canFork);
+  assert.ok(boundary);
+  const input = {
+    action: 'fork',
+    conversationId,
+    messageId: boundary.id,
+    requestId: randomUUID(),
+    title: 'Branch',
+  };
+  const foreign = { ...owner, scope: { ...owner.scope, accountId: 'another' } };
+  await assert.rejects(chat.forkSidechat(foreign, input));
+  const other = await chat.createHistoryDraft(owner, 'codex', randomUUID());
+  await assert.rejects(
+    chat.forkSidechat(owner, { ...input, conversationId: other.conversationId }),
+  );
+  assert.equal(forks, 0);
+  await assert.rejects(chat.forkSidechat(owner, input), /native fork failed/);
+  assert.equal((await chat.sidechats(owner)).sessions.length, 2);
+  const fork = await chat.forkSidechat(owner, input);
+  assert.deepEqual(
+    fork.messages.map((m) => m.text),
+    ['first question', boundary.text],
+  );
+  assert.equal(fork.runs.length, 0);
+  assert.equal(forks, 2);
+  assert.deepEqual((await chat.get(owner, conversationId)).messages, source.messages);
+});
 
 for (const [question, title] of [
   [

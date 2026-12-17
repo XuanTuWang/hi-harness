@@ -2003,6 +2003,10 @@ function PersonalAgentApp({
           harnessRevision={harnessRevision}
           modelSettingsRevision={modelSettingsRevision}
           initialChat={chatTarget.snapshot}
+          onOpenSidechat={(snapshot) => {
+            setSessionQuery('');
+            setChatTarget({ kind: 'history', snapshot });
+          }}
         />
       )}
       {page === 'updates' && (

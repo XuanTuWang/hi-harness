@@ -1652,6 +1652,19 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           rejectedMessages.add(turn.messageId);
       }
     }
+    const canFork =
+      codexSidechat && conversation.sidechatOrigin === 'hh' && options.runtimes.forkSidechat;
+    const forkableRuns = new Set<string>();
+    if (canFork) {
+      for (const { run, session, events } of details) {
+        if (
+          run.status === 'succeeded' &&
+          session.kind === 'codex' &&
+          events.some((event) => event.nativeRunId)
+        )
+          forkableRuns.add(run.runId);
+      }
+    }
     const messages: ChatSnapshot['messages'] = state.messages
       .filter(
         (m) =>
@@ -1686,6 +1699,15 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           : [];
         return {
           id: m.messageId,
+          ...(m.forkedFromConversationId && {
+            forkedFromConversationId: m.forkedFromConversationId,
+          }),
+          ...(canFork &&
+            m.role === 'assistant' &&
+            !m.userInputRequest &&
+            (m.forkSourceRunId || (m.originRunId && forkableRuns.has(m.originRunId))) && {
+              canFork: true as const,
+            }),
           ...(m.clientMessageId ? { clientMessageId: m.clientMessageId } : {}),
           role: m.role === 'user' ? 'user' : 'assistant',
           text,
@@ -1833,7 +1855,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     // For continued transcripts the local suffix has its own sequence cursor. Only read the
     // older source once the local window is exhausted, including pages made of hidden rows.
     const continuedTranscript =
-      configuredProfile?.useConversationTranscript && !conversation.historySession?.summaryOnly
+      configuredProfile?.useConversationTranscript &&
+      !conversation.historySession?.localTranscript &&
+      !conversation.historySession?.summaryOnly
         ? conversation.historySession
         : undefined;
     const localSuffix = continuedTranscript && (state.hasEarlier || nativePage?.localOnly);
@@ -1842,6 +1866,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       : false;
     let nativeWindow: ChatSnapshot['nativeWindow'];
     let localHistoryWindow =
+      conversation.historySession?.localTranscript ||
       (!conversation.historySession && conversation.purpose !== 'history') ||
       nativePage?.localOnly ||
       localSuffix;
@@ -1849,8 +1874,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     if (
       conversation.historySession &&
       !conversation.historySession.summaryOnly &&
-      !localSuffix &&
-      !nativePage?.localOnly
+      !localHistoryWindow
     ) {
       const remote =
         historyPage ??
@@ -2518,7 +2542,69 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     }
     return (await snapshot(context, input.conversationId))!;
   }
+  const pendingForks = new Map<string, Promise<ChatSnapshot>>();
+  async function forkSidechat(
+    context: RequestContext,
+    input: import('@hi-harness/contracts').ForkSidechatInput,
+    key: string,
+  ) {
+    const existing = await options.storage.transaction(
+      context,
+      async (tx) => (await tx.get<string>('conversation-creations', key))?.value,
+    );
+    if (existing) return (await snapshot(context, existing))!;
+    const source = await conversations.snapshot(context, input.conversationId, {
+      messageId: input.messageId,
+      includeRunDetails: false,
+    });
+    const view = source.conversations.find((item) => item.conversationId === input.conversationId);
+    const end = source.messages[0];
+    const runId = end?.forkSourceRunId ?? end?.originRunId;
+    if (
+      view?.purpose !== 'history' ||
+      view.sidechatOrigin !== 'hh' ||
+      !view.runtimeProfileId ||
+      profile(context, view.runtimeProfileId).kind !== 'codex' ||
+      !options.runtimes.forkSidechat ||
+      !end ||
+      end.role !== 'assistant' ||
+      end.displayText === '' ||
+      end.userInputRequest ||
+      !runId
+    )
+      throw new ApplicationError('invalid_request', 'Select a completed Codex side chat reply');
+    const { detail } = await load(context, runId);
+    const lastTurnId = detail.events.find((event) => event.nativeRunId)?.nativeRunId;
+    if (
+      !lastTurnId ||
+      detail.run.status !== 'succeeded' ||
+      detail.session.kind !== 'codex' ||
+      detail.session.profileId !== view.runtimeProfileId ||
+      (!end.forkSourceRunId && detail.run.conversationId !== input.conversationId)
+    )
+      throw new ApplicationError('conflict', 'Codex turn is not available');
+    const nativeId = await options.runtimes.forkSidechat(context, detail.session, lastTurnId);
+    if (!nativeId || nativeId === detail.session.nativeSessionId)
+      throw new ApplicationError('conflict', 'Expected a new Codex thread');
+    const id = await conversations.saveSidechatFork(context, input, key, nativeId);
+    return (await snapshot(context, id))!;
+  }
   const chat: ChatService = traceServiceObject<ChatService>('conversation.chat', {
+    async forkSidechat(context, input) {
+      const key = hash([
+        'sidechat-fork',
+        context.principalId,
+        input.conversationId,
+        input.messageId,
+        input.requestId,
+      ]);
+      const scoped = identity(context, key);
+      const pending = pendingForks.get(scoped);
+      if (pending) return pending;
+      const task = forkSidechat(context, input, key).finally(() => pendingForks.delete(scoped));
+      pendingForks.set(scoped, task);
+      return task;
+    },
     async sidechats(context, page) {
       const sources = await chat.historySources(context);
       const [views, folders] = await Promise.all([

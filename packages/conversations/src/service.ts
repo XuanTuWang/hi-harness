@@ -123,6 +123,79 @@ function dispatchWork(work: Work | undefined) {
     ...(work.background ? { background: work.background } : {}),
   };
 }
+async function forkTitle(state: ConversationRows, source: ConversationView) {
+  // Allocate the suffix in the same transaction that publishes the chat.
+  const used = new Set((await state.views({ recentSidechats: {} })).map((view) => view.title));
+  const title = source.title.trim() || '新旁聊';
+  const automatic =
+    source.historySession?.localTranscript &&
+    !(await state.get('sidechat-title-policy', source.conversationId));
+  const base = automatic ? title.replace(/(?: \(\d+\)|（\d+）)$/u, '') : title;
+  const wide = /\p{Script=Han}/u.test(base);
+  for (let n = 2; ; n++) {
+    const suffix = wide ? '（' + n + '）' : ' (' + n + ')';
+    const prefix = base
+      .slice(0, 120 - suffix.length)
+      .replace(/[\uD800-\uDBFF]$/, '')
+      .trimEnd();
+    const candidate = prefix + suffix;
+    if (candidate !== title && !used.has(candidate)) return candidate;
+  }
+}
+
+async function copyForkTranscript(
+  state: ConversationRows,
+  conversationId: string,
+  end: MessageView,
+) {
+  // Copy display data only. Never clone work, approvals, deliveries or tool calls.
+  const rows = await state.messages({ conversationId: end.conversationId, throughSeq: end.seq });
+  // A follow-up can be saved before the previous reply arrives. Use the
+  // completed runs in this prefix, not the insertion order of questions.
+  const answered = new Set(rows.flatMap((row) => (row.originRunId ? [row.originRunId] : [])));
+  const excluded = new Set<string>();
+  const questions = rows.filter((row) => row.role === 'user');
+  for (let offset = 0; offset < questions.length; offset += 512) {
+    const work = await state.work({
+      conversationId: end.conversationId,
+      messageIds: questions.slice(offset, offset + 512).map((row) => row.messageId),
+    });
+    for (const { view } of work) {
+      if (!view.runId || !answered.has(view.runId)) excluded.add(view.messageId);
+    }
+  }
+  const ids = new Map<string, string>();
+  let seq = 0;
+  for (const row of rows) {
+    if (
+      excluded.has(row.messageId) ||
+      row.role === 'system' ||
+      (row.displayText === '' && !row.quote)
+    )
+      continue;
+    const messageId = randomUUID();
+    ids.set(row.messageId, messageId);
+    const forkSourceRunId = row.forkSourceRunId ?? row.originRunId;
+    const copy: MessageView = {
+      conversationId,
+      messageId,
+      seq: ++seq,
+      role: row.role,
+      text: row.displayText ?? row.text,
+      ...(row.messageId === end.messageId && { forkedFromConversationId: end.conversationId }),
+      createdAt: row.createdAt,
+      ...(row.role === 'assistant' &&
+        !row.userInputRequest &&
+        forkSourceRunId && { forkSourceRunId }),
+      ...(row.quote && {
+        quote: { ...row.quote, messageId: ids.get(row.quote.messageId) ?? row.quote.messageId },
+      }),
+      ...(row.references && { references: row.references }),
+      ...(row.eventReference && { eventReference: row.eventReference }),
+    };
+    await state.insert('conversation-messages', conversationMessageKey(conversationId, seq), copy);
+  }
+}
 function dispatchCandidates(unfinished: Work[]) {
   const head = unfinished.find((item) => item.phase !== 'queued') ?? unfinished[0];
   const preferred =
@@ -1736,6 +1809,64 @@ export function createManagedConversationService(
   }
 
   const service: ConversationService = {
+    async saveSidechatFork(context, input, creationKey, nativeSessionId) {
+      identifier(nativeSessionId);
+      if (input.title !== undefined) textInput(input.title, 120);
+      return transaction(context, async (state) => {
+        const previous = await state.get('conversation-creations', creationKey);
+        if (previous) return previous;
+        const source = await withRuntimeSelection(
+          state,
+          await requireConversation(state, input.conversationId),
+        );
+        const profileId = source.runtimeProfileId;
+        const end = await state.message(input.conversationId, input.messageId);
+        if (
+          !profileId ||
+          source.purpose !== 'history' ||
+          source.sidechatOrigin !== 'hh' ||
+          !end ||
+          end.role !== 'assistant' ||
+          !(end.originRunId || end.forkSourceRunId)
+        )
+          throw new ApplicationError('conflict', 'Side chat fork point is unavailable');
+        const conversationId = randomUUID();
+        const fork: ConversationView = {
+          accountId: context.scope.accountId,
+          agentId: context.scope.agentId,
+          conversationId,
+          title: input.title ?? (await forkTitle(state, source)),
+          purpose: 'history',
+          sidechatOrigin: 'hh',
+          ...(source.sidechatFolderId && { sidechatFolderId: source.sidechatFolderId }),
+          runtimeProfileId: profileId,
+          historySession: {
+            profileId,
+            nativeSessionId,
+            nativeSessionVersion: nativeSessionId,
+            localTranscript: true,
+            ...(source.historySession?.cwd && { cwd: source.historySession.cwd }),
+          },
+          createdAt: now(),
+        };
+        await state.insert('conversation-views', conversationId, fork);
+        if (input.title !== undefined)
+          await state.put('sidechat-title-policy', conversationId, 'manual');
+        await state.insert('conversation-creations', creationKey, conversationId);
+        await writeRuntimeSelection(
+          state.tx,
+          {
+            profileId,
+            ...(source.runtimeModel && { model: source.runtimeModel }),
+            ...(source.runtimePermission && { permission: source.runtimePermission }),
+          },
+          conversationId,
+        );
+        await copyForkTranscript(state, conversationId, end);
+        await change(state, { type: 'conversation.created', conversation: fork });
+        return conversationId;
+      });
+    },
     async bindConversation(context, input) {
       identifier(input.profileId);
       identifier(input.nativeSessionId);

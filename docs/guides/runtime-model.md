@@ -56,6 +56,14 @@ A new side chat initially uses the beginning of your first message as its title.
 
 Under **Settings → Models → Side chat title model**, you can pick a lightweight model. Leave the setting at its default to use the first turn’s model. If the opening harness cannot use the selected model or generation fails, the chat keeps its temporary title. In v1.2.0, Codex and Pi support background title generation. Other runtimes keep the temporary title. You can rename the chat at any time. A generated title never replaces a name you set.
 
+## Fork a Codex side chat
+
+Right-click a Codex side chat in the sidebar and choose **Fork side chat** to continue from its latest completed reply. To branch earlier, hover over a specific reply and select **Fork side chat from here** in the action row below it. Later messages stay in the original chat.
+
+The new chat opens automatically with a numbered name such as “Website design (2)”. Use **…** next to the chat to rename it at any time. The **Continued from chat** divider marks the end of the inherited history. Select it to open the original chat.
+
+The two chats share the workspace. Forking does not revert files, goals, scheduled tasks, or messages sent to other apps. The action requires a saved Codex turn in a hi harness side chat and a Codex version that supports forking through a specific turn.
+
 ## Antigravity permissions
 
 In v1.2.0, the chat permission menu offers **Request approval** and **Full access**. The installed CLI enforces the rules in `~/.gemini/antigravity-cli/settings.json`. If you rely on these rules, use a recent CLI. Version 1.5.26 can ignore deny rules in ACP sessions.

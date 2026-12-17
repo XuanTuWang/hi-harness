@@ -260,6 +260,11 @@ export interface ConfiguredRuntimeHost extends RuntimeHost {
       cursor?: string;
     },
   ): Promise<import('@hi-harness/contracts').RuntimeHistorySessionPage>;
+  forkSidechat?(
+    context: RequestContext,
+    session: import('@hi-harness/contracts').ConversationSession,
+    lastTurnId: string,
+  ): Promise<string>;
   readHistorySession(
     context: RequestContext,
     profileId: string,

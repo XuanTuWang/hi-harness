@@ -187,6 +187,18 @@ export class Harness {
       });
       fork.available = false;
     }
+    if (
+      fork.available &&
+      context.options?.lastTurnId !== undefined &&
+      !driver.capabilities['session.fork'].semantics?.forkThroughTurn
+    ) {
+      fork.reasons.push({
+        capability: 'session.fork',
+        kind: 'semantic',
+        message: 'Native fork cannot stop at a specific turn',
+      });
+      fork.available = false;
+    }
     const tools =
       context.options?.toolNames ??
       [...this.extensions.values()].flatMap(
@@ -331,14 +343,19 @@ export class Harness {
     };
   }
   /** Forks native history without starting a turn or promising filesystem isolation. */
-  async forkConversation(nativeId: string, options: SessionOptions = {}): Promise<Session> {
+  async forkConversation(
+    nativeId: string,
+    options: SessionOptions & { lastTurnId?: string } = {},
+  ): Promise<Session> {
+    if (options.lastTurnId !== undefined && !options.lastTurnId.trim())
+      throw new Error('Missing native fork boundary');
     await this.requireAction('forkConversation', { nativeSessionId: nativeId, options });
     if (options.expectedNativeSessionVersion !== undefined) {
       if (!this.driver.expectSessionVersion) throw new Error('runtime_session_version_unsupported');
       this.driver.expectSessionVersion(nativeId, options.expectedNativeSessionVersion);
     }
     return this.observer.async('api.session.fork', {}, () =>
-      this.createSessionInternal(options, nativeId),
+      this.createSessionInternal(options, nativeId, options.lastTurnId),
     );
   }
   /** Copies visible transcript data into a new target session. Does not execute either session. */
@@ -1016,6 +1033,7 @@ export class Harness {
   private async createSessionInternal(
     options: SessionOptions,
     forkFrom?: string,
+    lastTurnId?: string,
   ): Promise<Session> {
     this.active();
     const { snapshot, extensions } = this.configuration(options);
@@ -1030,7 +1048,7 @@ export class Harness {
         () =>
           forkFrom === undefined
             ? this.driver.create(structuredClone(snapshot))
-            : this.driver.fork!(forkFrom, structuredClone(snapshot)),
+            : this.driver.fork!(forkFrom, structuredClone(snapshot), lastTurnId),
       );
       if (!nativeId) throw new Error('Missing native session identity');
       const session = {

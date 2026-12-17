@@ -5,6 +5,15 @@ import type { RuntimeKind } from './runtime.js';
 const id = z.string().min(1).max(200);
 const name = z.string().trim().min(1).max(120);
 
+export const ForkSidechatSchema = z.strictObject({
+  action: z.literal('fork'),
+  conversationId: id,
+  messageId: id,
+  requestId: z.uuid(),
+  title: name.optional(),
+});
+export type ForkSidechatInput = z.infer<typeof ForkSidechatSchema>;
+
 export const SidechatTitleSettingsSchema = z.strictObject({
   model: OutputReviewModelSchema.nullable(),
 });
