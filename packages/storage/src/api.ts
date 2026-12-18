@@ -219,6 +219,8 @@ export type ConversationRowQuery =
       conversationId?: string;
       unfinished?: boolean;
       nonterminal?: boolean;
+      /** Unknown executions, including settled turns with an unconfirmed run. */
+      unresolvedOutcome?: boolean;
       /** Work that can exclude triggers or runs from the current turn's reconstructed history. */
       historyExceptionsAfter?: string;
       latest?: boolean;

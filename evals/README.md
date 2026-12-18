@@ -110,7 +110,7 @@ Every run records two trace channels per attempt (`engineering` and `agent`; see
 | ------------------------- | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `goals.board`             | End-to-end public Goal creation and list readback on a fresh hi harness Runtime                            | Measures the explicit user action up to the Goal board API.                                                                                                    |
 | `goals.main`              | End-to-end Main message, matching human-triggered Run, and Goal readback                                   | Measures autonomous creation. Never pre-creates the requested Goal.                                                                                            |
-| `events.judge`            | Event Decision service with an HTTP JEV provider                                                           | Measures `do`, `wait`, and `record` separately per candidate. Prompts adapt synthetic examples from [#263](https://github.com/hi-harness/hi-harness/pull/263). |
+| `events.judge`            | Event Decision service with a configured provider                                                          | Measures `do`, `wait`, and `record` separately per candidate. Prompts adapt synthetic examples from [#263](https://github.com/hi-harness/hi-harness/pull/263). |
 | `events.delivery`         | Real event ingestion, inbox, and delivery with fixed upstream actions, immediate flush, and local receiver | Measures selection and receipt independently. A receiver receipt stops at acceptance.                                                                          |
 | `notifications.attention` | Public attention projection with frozen conversation snapshots                                             | Tests banner eligibility at the time boundary. OS delivery and user reads remain unobserved.                                                                   |
 | `memory.create`           | Explicit document write followed by public readback                                                        | Tests persistence. Automatic extraction requires a separate case.                                                                                              |
@@ -119,10 +119,22 @@ Every run records two trace channels per attempt (`engineering` and `agent`; see
 
 Opt-in live cases:
 
-- `events.judge`: set `HH_EVAL_JEV_URL` to a trusted JEV endpoint.
+- `events.judge`: set `HH_EVAL_JEV_URL` to a trusted JEV endpoint or supply `HH_EVAL_DECISION_CONFIG` as described below.
 - `goals.main`: set `HH_EVAL_RUNTIME_CONFIG` to a dedicated hi harness runtime profile file and `HH_EVAL_PROFILE` to the profile ID.
 
 Missing configuration records `not_executed`. Running `suite` with no filters selects all cases, including live ones. Integration tests use HTTP fixtures for Main and JEV and exercise the real local Runtime for the offline Goal board.
+
+### Compare decision providers
+
+Set `HH_EVAL_DECISION_CONFIG` to the absolute path of a private JSON file outside the checkout (mode `0600`). It takes precedence over `HH_EVAL_JEV_URL`. Use a separate provider configuration for each run, for example `{"provider":"gemini-decisions","token":"<dedicated key>"}`, `{"provider":"openai-decisions","token":"<dedicated key>"}` or `{"provider":"jev","endpoint":"<trusted URL>"}`. The runner records a digest of the file. Keep keys out of commands and reports.
+
+```sh
+export HH_EVAL_DECISION_CONFIG=/absolute/path/to/provider.json
+node evals/run.mjs suite --case events.judge --out "$(mktemp -d)/run"
+node packages/memory/evals/decision-admission.mjs
+```
+
+Both commands send synthetic data to the configured service and may incur charges. Compare per-action metrics and elapsed time in the event report. The admission probe sends four fictional events in one batch and prints correct decisions, elapsed time and reported tokens (`null` when unavailable). These small probes check integration. Use representative samples and the provider's actual billing data before drawing conclusions about quality or cost.
 
 ## Add a case
 

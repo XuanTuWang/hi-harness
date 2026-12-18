@@ -12,6 +12,9 @@
   "files": [
     "dist"
   ],
+  "dependencies": {
+    "@hi-harness/contracts": "workspace:*"
+  },
   "scripts": {
     "build": "tsc --build",
     "typecheck": "tsc --build --pretty false"

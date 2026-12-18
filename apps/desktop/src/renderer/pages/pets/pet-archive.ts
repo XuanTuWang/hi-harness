@@ -1,30 +1,9 @@
+import { transferArchive } from '../../host/asset-archive.js';
 import { petAssetsMaxBytes, petZipMaxBytes, type PetCatalogItem } from '@hi-harness/contracts';
 import { desktopIdentity } from '../../host/account-client.js';
 import { installedWindows, windowsRequest } from '../../host/desktop-bridge.js';
 
 export type PetArchivePreview = { item: PetCatalogItem; images: ReadonlyMap<string, Blob> };
-
-async function transfer(path: string, body?: Uint8Array<ArrayBuffer> | string, expected?: string) {
-  const native = window.webkit?.messageHandlers?.hh;
-  const response = await fetch((native ? 'hh://app' : '') + '/hh-pet-archive/' + path, {
-    method: 'POST',
-    headers: {
-      'content-type': typeof body === 'string' ? 'application/json' : 'application/zip',
-      'x-hh-identity': desktopIdentity() ?? '',
-      ...(expected === undefined ? {} : { 'x-hh-pet-expected-digest': expected }),
-    },
-    ...(body === undefined ? {} : { body }),
-    redirect: 'error',
-    signal: AbortSignal.timeout(120_000),
-  });
-  if (!response.ok) {
-    const error = await response.json();
-    if (['unauthenticated', 'identity_changed'].includes(error.error))
-      window.dispatchEvent(new Event('hh-session-expired'));
-    throw new Error(error.error || 'gateway_http_' + response.status);
-  }
-  return response;
-}
 
 export async function readLinkedPetArchive() {
   if (installedWindows()) {
@@ -33,8 +12,8 @@ export async function readLinkedPetArchive() {
     const reference = await windowsRequest('takePetLink', identity);
     if (!reference || identity !== desktopIdentity()) return;
     const response = (JSON.parse(reference) as { local?: boolean }).local
-      ? await transfer('link')
-      : await transfer('resolve', reference);
+      ? await transferArchive('pet', 'link')
+      : await transferArchive('pet', 'resolve', reference);
     if (response.status === 204) return;
     const zip = new Uint8Array(await response.arrayBuffer());
     if (
@@ -44,12 +23,12 @@ export async function readLinkedPetArchive() {
       throw new Error('invalid_pet_archive');
     return zip;
   }
-  const response = await transfer('link');
+  const response = await transferArchive('pet', 'link');
   return response.status === 204 ? undefined : new Uint8Array(await response.arrayBuffer());
 }
 
 export async function inspectPetArchive(zip: Uint8Array<ArrayBuffer>): Promise<PetArchivePreview> {
-  const response = await transfer('inspect', zip);
+  const response = await transferArchive('pet', 'inspect', zip);
   const form = await response.formData();
   const item = JSON.parse(String(form.get('item'))) as PetCatalogItem;
   const images = new Map<string, Blob>();
@@ -65,11 +44,11 @@ export async function importPetArchive(
   zip: Uint8Array<ArrayBuffer>,
   expectedDigest: string | null,
 ) {
-  await transfer('import', zip, expectedDigest ?? 'none');
+  await transferArchive('pet', 'import', zip, expectedDigest ?? 'none');
 }
 
 export async function exportPetArchive(id: string, contentDigest: string) {
-  const response = await transfer(id + '/export', JSON.stringify({ contentDigest }));
+  const response = await transferArchive('pet', id + '/export', JSON.stringify({ contentDigest }));
   return { file: await response.blob(), filename: id + '.zip' };
 }
 

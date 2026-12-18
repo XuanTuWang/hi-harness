@@ -38,6 +38,7 @@ import {
   ApplicationError,
   petAssetMime,
   petReleaseReferenceSchema,
+  themeZipMaxBytes,
   petZipMaxBytes,
   MessageReferencesSchema,
   assertDataScope,
@@ -221,17 +222,17 @@ async function body(
     throw new ApplicationError('invalid_request', 'Invalid JSON object');
   }
 }
-async function petZip(request: IncomingMessage): Promise<Buffer> {
+async function assetZip(request: IncomingMessage, limit = petZipMaxBytes): Promise<Buffer> {
   if (request.headers['content-type'] !== 'application/zip')
     throw new ApplicationError('invalid_request', 'Expected application/zip');
-  if (Number(request.headers['content-length']) > petZipMaxBytes)
-    throw new ApplicationError('too_large', 'Pet ZIP exceeds limit');
+  if (Number(request.headers['content-length']) > limit)
+    throw new ApplicationError('too_large', 'Package ZIP exceeds limit');
   const chunks: Buffer[] = [];
   let length = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     const bytes = chunk as Buffer;
     length += bytes.length;
-    if (length > petZipMaxBytes) throw new ApplicationError('too_large', 'Pet ZIP exceeds limit');
+    if (length > limit) throw new ApplicationError('too_large', 'Package ZIP exceeds limit');
     chunks.push(bytes);
   }
   return Buffer.concat(chunks, length);
@@ -1162,11 +1163,119 @@ export class DeviceManagementController {
     return { revoked };
   }
 }
+abstract class AssetPackageController {
+  protected abstract host(): NonNullable<
+    NonNullable<GatewayContext['dependencies']>['pets' | 'themes']
+  >;
+  protected abstract limit: number;
+  @Post('archive/import')
+  @HttpCode(200)
+  async installArchive(@Req() request: GatewayRequest) {
+    const expected =
+      request.headers['x-hh-asset-expected-digest'] ?? request.headers['x-hh-pet-expected-digest'];
+    if (expected !== 'none' && (typeof expected !== 'string' || !/^[a-f0-9]{64}$/.test(expected)))
+      throw new ApplicationError('invalid_request', 'Expected content digest required');
+    const host = this.host();
+    if (!host.importArchive)
+      throw new ApplicationError('not_implemented', 'Package import unavailable');
+    return host.importArchive(
+      request.context,
+      await assetZip(request, this.limit),
+      expected === 'none' ? null : expected,
+    );
+  }
+  @Post('archive/:id/export')
+  async exportArchive(
+    @Req() request: GatewayRequest,
+    @Param('id') id: string,
+    @Res() response: ServerResponse,
+  ) {
+    const input = await body(request),
+      host = this.host();
+    if (!host.exportArchive)
+      throw new ApplicationError('not_implemented', 'Package export unavailable');
+    const bytes = await host.exportArchive(request.context, id, string(input, 'contentDigest'));
+    this.sendArchive(response, bytes);
+  }
+  protected sendArchive(response: ServerResponse, bytes: Uint8Array) {
+    response.writeHead(200, {
+      'Content-Type': 'application/zip',
+      'Content-Length': bytes.byteLength,
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    response.end(bytes);
+  }
+  @Post(':id/delete')
+  @HttpCode(200)
+  async remove(@Req() request: GatewayRequest, @Param('id') id: string) {
+    const input = await body(request),
+      host = this.host();
+    if (!host.remove) throw new ApplicationError('not_implemented', 'Package deletion unavailable');
+    await host.remove(request.context, id, string(input, 'contentDigest'));
+    return { deleted: true };
+  }
+}
+@Controller('v1/themes')
+@UseGuards(AuthGuard)
+export class ThemeController extends AssetPackageController {
+  protected limit = themeZipMaxBytes;
+  @Post('archive/preferences')
+  @HttpCode(200)
+  async savePreferences(@Req() request: GatewayRequest) {
+    await this.host().savePreferences(request.context, await assetZip(request, this.limit));
+    return { saved: true };
+  }
+  @Post('archive/:id/preferences')
+  async preferences(
+    @Req() request: GatewayRequest,
+    @Param('id') id: string,
+    @Res() response: ServerResponse,
+  ) {
+    const input = await body(request);
+    this.sendArchive(
+      response,
+      await this.host().preferences(request.context, id, string(input, 'contentDigest')),
+    );
+  }
+  @Post('apply')
+  @HttpCode(200)
+  async apply(@Req() request: GatewayRequest) {
+    const input = await body(request);
+    let failedDigest: string | undefined;
+    if (input.failedDigest !== undefined) {
+      if (typeof input.failedDigest !== 'string' || !/^[a-f0-9]{64}$/.test(input.failedDigest))
+        throw new ApplicationError('invalid_request', 'Invalid failedDigest');
+      failedDigest = input.failedDigest;
+    }
+    await this.host().apply(
+      request.context,
+      string(input, 'id'),
+      string(input, 'contentDigest'),
+      failedDigest,
+    );
+    return { ok: true };
+  }
+  constructor(@Inject(GATEWAY) private readonly gateway: GatewayContext) {
+    super();
+  }
+  protected host() {
+    const host = this.gateway.dependencies!.themes;
+    if (!host) throw new ApplicationError('not_implemented', 'Theme catalog unavailable');
+    return host;
+  }
+  @Get() catalog(@Req() request: GatewayRequest) {
+    return this.host().catalog(request.context);
+  }
+}
 @Controller('v1/pets')
 @UseGuards(AuthGuard)
-export class PetController {
-  constructor(@Inject(GATEWAY) private readonly gateway: GatewayContext) {}
-  private host() {
+export class PetController extends AssetPackageController {
+  protected limit = petZipMaxBytes;
+  constructor(@Inject(GATEWAY) private readonly gateway: GatewayContext) {
+    super();
+  }
+  protected host() {
     const pets = this.gateway.dependencies!.pets;
     if (!pets) throw new ApplicationError('not_implemented', 'Pet catalog is not configured');
     return pets;
@@ -1196,7 +1305,7 @@ export class PetController {
     const host = this.host();
     if (!host.inspectArchive)
       throw new ApplicationError('not_implemented', 'Pet import unavailable');
-    const { item, images } = await host.inspectArchive(request.context, await petZip(request));
+    const { item, images } = await host.inspectArchive(request.context, await assetZip(request));
     const boundary = 'hh-pet-' + randomUUID();
     response.writeHead(200, {
       'Content-Type': 'multipart/form-data; boundary=' + boundary,
@@ -1226,52 +1335,6 @@ export class PetController {
       response.write('\r\n');
     }
     response.end('--' + boundary + '--\r\n');
-  }
-  @Post('archive/import')
-  @HttpCode(200)
-  async installArchive(@Req() request: GatewayRequest) {
-    const expected = request.headers['x-hh-pet-expected-digest'];
-    if (expected !== 'none' && (typeof expected !== 'string' || !/^[a-f0-9]{64}$/.test(expected)))
-      throw new ApplicationError('invalid_request', 'Expected content digest required');
-    const host = this.host();
-    if (!host.importArchive)
-      throw new ApplicationError('not_implemented', 'Pet import unavailable');
-    return host.importArchive(
-      request.context,
-      await petZip(request),
-      expected === 'none' ? null : expected,
-    );
-  }
-  @Post('archive/:id/export')
-  async exportArchive(
-    @Req() request: GatewayRequest,
-    @Param('id') id: string,
-    @Res() response: ServerResponse,
-  ) {
-    const input = await body(request),
-      host = this.host();
-    if (!host.exportArchive)
-      throw new ApplicationError('not_implemented', 'Pet export unavailable');
-    const bytes = await host.exportArchive(request.context, id, string(input, 'contentDigest'));
-    this.sendArchive(response, bytes);
-  }
-  private sendArchive(response: ServerResponse, bytes: Uint8Array) {
-    response.writeHead(200, {
-      'Content-Type': 'application/zip',
-      'Content-Length': bytes.byteLength,
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
-    });
-    response.end(bytes);
-  }
-  @Post(':id/delete')
-  @HttpCode(200)
-  async remove(@Req() request: GatewayRequest, @Param('id') id: string) {
-    const input = await body(request),
-      host = this.host();
-    if (!host.remove) throw new ApplicationError('not_implemented', 'Pet deletion unavailable');
-    await host.remove(request.context, id, string(input, 'contentDigest'));
-    return { deleted: true };
   }
   @Get(':id/assets/:version/:digest/*path') async asset(
     @Req() request: GatewayRequest,

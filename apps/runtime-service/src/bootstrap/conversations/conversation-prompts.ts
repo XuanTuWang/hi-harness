@@ -9,7 +9,11 @@ import {
 } from '@hi-harness/contracts';
 import type { ConversationContextPort } from '@hi-harness/conversations';
 import type { PluginHost } from '@hi-harness/plugin-sdk';
-import { compileMemoryInjection, type MemoryContextAssessor } from '../memory/memory-context.js';
+import {
+  compileMemoryInjection,
+  memoryInjectionTopK,
+  type MemoryContextAssessor,
+} from '../memory/memory-context.js';
 import type { RecalledMemoryTags } from '../memory/recalled-tags.js';
 import { createPromptService } from '@hi-harness/prompts';
 
@@ -42,6 +46,21 @@ function withCurrentTime(
 }
 
 /** Apply outer-conversation recall after event material has been resolved. */
+export interface ResidentMemorySnapshot {
+  ids: readonly string[];
+  managedBlock: string;
+}
+
+function readManagedBlock(profile: string) {
+  const begin = '<!-- hh-memory:start -->';
+  const end = '<!-- hh-memory:end -->';
+  const start = profile.indexOf(begin);
+  if (start === -1) return undefined;
+  const finish = profile.indexOf(end, start + begin.length);
+  if (finish === -1) return undefined;
+  return profile.slice(start, finish + end.length);
+}
+
 export async function transformConversationPrompt(
   plugins: Pick<PluginHost, 'transformPrompt'>,
   context: RequestContext,
@@ -50,6 +69,10 @@ export async function transformConversationPrompt(
   memory: {
     followup?: { query: string; reminder: string } | undefined;
     local?: PromptMemoryRecall | Promise<PromptMemoryRecall | undefined> | undefined;
+    residentMemory?:
+      | ResidentMemorySnapshot
+      | Promise<ResidentMemorySnapshot | undefined>
+      | undefined;
     assessor?: MemoryContextAssessor | undefined;
     recalledTags?: RecalledMemoryTags | undefined;
   } = {},
@@ -69,7 +92,21 @@ export async function transformConversationPrompt(
         .join('\n\n')
     : input.trigger.text;
   const injectMemory = async (pluginRecalls: readonly PromptMemoryRecall[] = []) => {
-    const local = await memory.local;
+    const [local, resident] = await Promise.all([memory.local, memory.residentMemory]);
+    const userProfile = pack.contextSnapshot?.['USER.md'] ?? '';
+    const excludeMemoryIds =
+      resident?.ids.length && readManagedBlock(userProfile) === resident.managedBlock
+        ? new Set(resident.ids)
+        : undefined;
+    const dedupedLocal = local
+      ? {
+          ...local,
+          items: (excludeMemoryIds
+            ? local.items.filter((item) => !item.memoryId || !excludeMemoryIds.has(item.memoryId))
+            : local.items
+          ).slice(0, memoryInjectionTopK),
+        }
+      : undefined;
     const effectiveQuery = memory.followup?.query ?? recallQuery;
     if (memory.recalledTags) {
       memory.recalledTags.setTurnQuery(context, input.conversation.conversationId, effectiveQuery);
@@ -79,7 +116,8 @@ export async function transformConversationPrompt(
       compileMemoryInjection(context, {
         query: effectiveQuery,
         now: input.trigger.createdAt,
-        recalls: [...(local ? [local] : []), ...pluginRecalls],
+        recalls: [...(dedupedLocal ? [dedupedLocal] : []), ...pluginRecalls],
+        ...(excludeMemoryIds ? { excludeMemoryIds } : {}),
         ...(recent ? { context: recent } : {}),
         ...(previousMemory ? { previous: previousMemory } : {}),
         ...(memory.assessor ? { assessor: memory.assessor } : {}),

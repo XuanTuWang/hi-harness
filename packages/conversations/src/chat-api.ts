@@ -176,6 +176,8 @@ export interface ConversationQuery {
 }
 
 export interface RuntimeConversationOptions {
+  /** Host-selected local history. Only visible to contexts authorized for this Codex profile. */
+  externalCodex?: { profileId: string; home: string };
   prepareSessionInstructions?(
     context: RequestContext,
     input: Parameters<import('./ports.js').ConversationContextPort['compile']>[1],

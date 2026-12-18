@@ -2,6 +2,7 @@ import type { DataScope, JsonValue } from './common.js';
 import type { AgentDefinition } from './identity.js';
 import type { GoalContextSnapshot } from './goal.js';
 import type { RunTrigger } from './chat.js';
+import type { ParsedAttachmentLink } from './chat-attachment.js';
 import type { BackgroundBudgetReminderStage } from './background-budget.js';
 
 export interface Conversation {
@@ -124,6 +125,8 @@ export interface ContextPack {
   runTrigger?: RunTrigger;
   /** UTF-16 span of the user's own text in the final instruction, for native history. */
   historyUserRange?: { start: number; length: number };
+  /** Managed attachments from user messages first delivered in this turn, supplied by the queue. */
+  turnAttachments?: readonly ParsedAttachmentLink[];
   /** Trusted latest native-dispatch time (exclusive), not a running-job deadline. */
   latestStartAt?: number;
   /** Host-owned link to the user Run whose missing reply this platform turn repairs. */

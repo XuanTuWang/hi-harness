@@ -25,7 +25,7 @@ struct DesktopLocation {
 
     // Pet artwork can be an SVG document. Asset reads never grant it page or native-bridge access.
     func allows(_ url: URL?) -> Bool {
-        guard let url, !url.path.hasPrefix("/hh-pets/"), !url.path.hasPrefix("/hh-pet-archive/"), !url.path.hasPrefix("/hh-default-pet/") else { return false }
+        guard let url, !url.path.hasPrefix("/hh-pets/"), !url.path.hasPrefix("/hh-theme-archive/"), !url.path.hasPrefix("/hh-pet-archive/"), !url.path.hasPrefix("/hh-default-pet/") else { return false }
         return allowsOrigin(url)
     }
 
@@ -187,7 +187,7 @@ struct DesktopLocation {
             let iconSource = (Bundle.main.object(forInfoDictionaryKey: "HHModelIconSource") as? String).map { " " + $0 } ?? ""
             let analyticsSource = (Bundle.main.object(forInfoDictionaryKey: "HHDesktopAnalyticsEndpoint") as? String).map { " " + $0 } ?? ""
             let launch = "<meta name=\"hh-launch-id\" content=\"\(Self.launchID)\">"
-            let policy = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; media-src data: blob:; script-src hh:; style-src hh: 'unsafe-inline'; img-src hh: data: blob:\(iconSource); frame-src 'self'; font-src hh:; connect-src hh://app/hh-pets/ hh://app/hh-default-pet/ hh://app/hh-pet-archive/ blob:\(analyticsSource); base-uri 'none'; form-action 'none'\">"
+            let policy = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; media-src data: blob:; script-src hh:; style-src hh: 'unsafe-inline'; img-src hh: data: blob:\(iconSource); frame-src 'self'; font-src hh:; connect-src hh://app/hh-pets/ hh://app/hh-default-pet/ hh://app/hh-pet-archive/ hh://app/hh-theme-archive/ blob:\(analyticsSource); base-uri 'none'; form-action 'none'\">"
             data = Data(html.replacingOccurrences(of: "<head>", with: "<head>" + policy + launch).utf8)
         }
         let mime = ["html": "text/html", "js": "text/javascript", "css": "text/css", "svg": "image/svg+xml", "gif": "image/gif", "png": "image/png"][file.pathExtension] ?? "application/octet-stream"

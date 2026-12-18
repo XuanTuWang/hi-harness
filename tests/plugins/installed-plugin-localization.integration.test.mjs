@@ -64,8 +64,7 @@ export const plugin = {
 async function runtime(t, f, runtimeConfigPath) {
   const defaults = JSON.parse(await readFile(process.env.HH_PLUGIN_CATALOG, 'utf8'));
   for (const entry of defaults.plugins)
-    if (entry.manifest.kind !== 'pet')
-      entry.module = resolve(process.env.HH_PLUGIN_CATALOG, '..', entry.module);
+    if (entry.module) entry.module = resolve(process.env.HH_PLUGIN_CATALOG, '..', entry.module);
   await writeFile(
     f.catalog,
     JSON.stringify({

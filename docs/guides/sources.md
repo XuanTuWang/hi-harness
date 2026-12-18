@@ -20,6 +20,8 @@ After the first sync, add a distinct line to the document, for example “Instal
 
 Receiving a source event and deciding to act on it are separate steps. Event decisions are disabled by default in hi harness. To try automatic follow-up, configure and enable the decision service, keep **Friday release** active, then make a new relevant edit. Check the goal conversation and published updates. An unrelated change can be received without a goal update. See [A goal did not react](../troubleshooting/no-event.md).
 
+To use Gemini, select **Use a dedicated model** under **Event handling** in Settings or during setup. Choose **Gemini Decisions** and enter a [Gemini API key](https://aistudio.google.com/apikey). This key is separate from the one used for chat. Keep the default model and endpoint unless you use a trusted proxy. **Test connection** sends a sample and uses a small amount of API quota. After you save, the service can send event context to that endpoint for routing and memory decisions.
+
 ## Stop following
 
 Remove a single document to narrow collection. Disconnect the connector to stop collection for this assistant. To remove the account authorization as well, use the separate revoke action. Other assistants sharing that authorization may need to reconnect.

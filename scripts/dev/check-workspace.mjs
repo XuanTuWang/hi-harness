@@ -15,7 +15,7 @@ const solution = JSON.parse(await readFile(path.join(root, 'tsconfig.json'), 'ut
 assert.deepEqual(
   solution.references.map(({ path: value }) => path.resolve(root, value)).sort(),
   workspaces
-    .filter(({ manifest }) => manifest.hhPlugin?.kind !== 'pet')
+    .filter(({ manifest }) => !['pet', 'theme'].includes(manifest.hhPlugin?.kind))
     .flatMap(({ directory, manifest }) =>
       manifest.hhPlugin?.ui?.bundleDesktop
         ? [path.resolve(root, directory), path.resolve(root, directory, 'tsconfig.browser.json')]
@@ -120,24 +120,28 @@ for (const { directory, manifest } of workspaces) {
   }
   if (label === '@hi-harness/contracts')
     assert.equal(internal.length, 0, 'contracts must be independent');
-  if (manifest.hhPlugin?.kind === 'pet') {
-    assert.ok(directory.startsWith('plugins/pets/'), `${label}: Pet assets belong in plugins/pets`);
-    assert.equal(internal.length, 0, `${label}: declarative Pets have no runtime dependencies`);
+  if (['pet', 'theme'].includes(manifest.hhPlugin?.kind)) {
+    const kind = manifest.hhPlugin.kind;
+    assert.ok(
+      directory.startsWith('plugins/' + kind + 's/'),
+      `${label}: incorrect asset plugin directory`,
+    );
+    assert.equal(internal.length, 0, `${label}: declarative plugins have no runtime dependencies`);
     assert.equal(
       Object.keys(dependencies).length,
       0,
-      `${label}: declarative Pets cannot execute code`,
+      `${label}: declarative plugins cannot execute code`,
     );
-    assert.equal(manifest.exports['./manifest'], './pet.json');
-    assert.equal(manifest.exports['.'], './pet.json');
-    await access(path.join(root, directory, 'pet.json'));
+    assert.equal(manifest.exports['./manifest'], './' + kind + '.json');
+    assert.equal(manifest.exports['.'], './' + kind + '.json');
+    await access(path.join(root, directory, kind + '.json'));
     continue;
   }
   const config = JSON.parse(await readFile(path.join(root, directory, 'tsconfig.json'), 'utf8'));
   assert.deepEqual(
     (config.references ?? []).map(({ path: value }) => path.resolve(root, directory, value)).sort(),
     internal
-      .filter((name) => byName.get(name).manifest.hhPlugin?.kind !== 'pet')
+      .filter((name) => !['pet', 'theme'].includes(byName.get(name).manifest.hhPlugin?.kind))
       .map((name) => path.resolve(root, byName.get(name).directory))
       .sort(),
     `${label}: dependencies and TypeScript references disagree`,

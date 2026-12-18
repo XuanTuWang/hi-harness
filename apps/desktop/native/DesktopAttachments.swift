@@ -3,7 +3,25 @@ import WebKit
 import ImageIO
 import UniformTypeIdentifiers
 
-final class DesktopWebView: WKWebView {
+// The title bar follows the selected theme. WebKit must read the system
+// appearance independently or prefers-color-scheme echoes the title bar.
+class SystemAppearanceWebView: WKWebView {
+    private var systemAppearance: NSKeyValueObservation?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        systemAppearance = nil
+        guard window != nil else { return }
+        appearance = NSApp.effectiveAppearance
+        systemAppearance = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
+            Task { @MainActor [weak self] in
+                self?.appearance = NSApp.effectiveAppearance
+            }
+        }
+    }
+}
+
+final class DesktopWebView: SystemAppearanceWebView {
     var previewImageData: Data?
     var savePreviewImage: (() -> Void)?
     @objc private func copyPreviewImage() {

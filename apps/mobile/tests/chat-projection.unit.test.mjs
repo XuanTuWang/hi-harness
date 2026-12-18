@@ -551,6 +551,56 @@ test('visibleChatMessages filters internal event/session triggers and mergeEarli
   assert.equal(steps.length, 3);
   assert.equal(steps[1].status, 'done');
   assert.equal(steps[1].output, 'ok');
+
+  // Historical runs are not in live snapshot.events; returning [] lets the UI offer retry.
+  assert.deepEqual(
+    deriveRunSteps(
+      {
+        runId: 'r1',
+        events: [
+          {
+            runId: 'r1',
+            event: {
+              nativeRunId: null,
+              sequence: 1,
+              type: 'tool_completed',
+              callId: 'c1',
+              name: 'read_file',
+              failed: false,
+            },
+          },
+        ],
+      },
+      null,
+      'r0',
+    ),
+    [],
+  );
+
+  // Active live fallback without output/result still renders the completed step cleanly.
+  const noOutputSteps = deriveRunSteps(
+    {
+      runId: 'r1',
+      events: [
+        {
+          runId: 'r1',
+          event: {
+            nativeRunId: null,
+            sequence: 1,
+            type: 'tool_completed',
+            callId: 'c1',
+            name: 'read_file',
+            failed: false,
+          },
+        },
+      ],
+    },
+    null,
+    'r1',
+  );
+  assert.equal(noOutputSteps.length, 1);
+  assert.equal(noOutputSteps[0].status, 'done');
+  assert.equal(noOutputSteps[0].output, undefined);
 });
 
 test('image previews stay within a per-transport budget and skip oversized images', () => {

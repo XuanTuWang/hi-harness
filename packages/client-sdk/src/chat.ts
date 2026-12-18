@@ -720,6 +720,15 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       return get(conversationId);
     },
     pluginCatalog: () => request<readonly PluginCatalogEntry[]>('/v1/plugins/catalog'),
+    themes: () => request<import('@hi-harness/contracts').ThemeCatalog>('/v1/themes'),
+    applyTheme: (id: string, contentDigest: string, failedDigest?: string) =>
+      request('/v1/themes/apply', 'POST', {
+        id,
+        contentDigest,
+        ...(failedDigest !== undefined ? { failedDigest } : {}),
+      }),
+    deleteTheme: (id: string, contentDigest: string) =>
+      request('/v1/themes/' + encodeURIComponent(id) + '/delete', 'POST', { contentDigest }),
     pets: () => request<import('@hi-harness/contracts').PetCatalog>('/v1/pets?petApiVersion=1'),
     deletePet: (id: string, contentDigest: string) =>
       request('/v1/pets/' + encodeURIComponent(id) + '/delete', 'POST', { contentDigest }),

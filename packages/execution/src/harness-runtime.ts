@@ -1,4 +1,3 @@
-import { extractAttachmentLinks } from '@hi-harness/contracts/chat-attachment';
 import { redactDiagnostics } from '@hi-harness/diagnostics';
 import { ApplicationError, RuntimeRecoveringError } from '@hi-harness/contracts';
 import { rememberCodexModelFork } from './model-fork.js';
@@ -411,11 +410,7 @@ export async function createHarnessRuntime(
         return { ...receipt };
       }
       const info = await sdk.describe();
-      const preparedInput = await preparePromptInput(
-        input.context.instruction,
-        input.context.agentDefinition?.workspace,
-        info,
-      );
+      const preparedInput = await preparePromptInput(input.context, info);
       if (preparedInput.kind === 'rejected') {
         const receipt: RuntimeRunHandle = {
           runId: input.runId,
@@ -489,7 +484,7 @@ export async function createHarnessRuntime(
           ...(historyText !== undefined && {
             historyUserText:
               preparedInput.kind === 'blocks'
-                ? extractAttachmentLinks(historyText).text
+                ? (preparedInput.historyUserText ?? historyText)
                 : historyText,
           }),
           ...(origin

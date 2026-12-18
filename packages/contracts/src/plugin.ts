@@ -41,7 +41,15 @@ export interface PluginDisplayLocalization {
   translations?: Readonly<Record<string, { name?: string; description?: string }>>;
 }
 
-export type PluginManifest = ExecutablePluginManifest | import('./pet.js').PetPluginManifest;
+export type PluginManifest =
+  | ExecutablePluginManifest
+  | import('./pet.js').PetPluginManifest
+  | (import('./theme.js').ThemePluginManifest & {
+      implementation: 'implemented';
+      description?: never;
+      ui?: never;
+      capabilities?: never;
+    });
 export interface ExecutablePluginManifest {
   id: string;
   kind: 'channel' | 'runtime' | 'decision' | 'extension' | 'agent-definition' | 'storage';

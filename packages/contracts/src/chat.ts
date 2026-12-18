@@ -128,6 +128,7 @@ export interface ChatSnapshot {
     | 'cancelled'
     | 'unknown_outcome';
   runId?: string;
+  /** Bounded live events for `runId` (latest 100 plus older unresolved prompts); tool traces are previews without structured `result`. Use the run detail API for full history. */
   events: { runId: string; event: RuntimeEvent }[];
   userInputRequests?: (import('./runtime.js').RuntimeUserInputRequest & { runId: string })[];
   failureReason?: import('./runtime.js').RuntimeFailureReason;

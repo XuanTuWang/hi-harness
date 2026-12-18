@@ -131,6 +131,50 @@ extension CompanionItem {
     }
 }
 
+// A request belongs to the native companion. Its in-flight delivery belongs to one page.
+struct CompanionNavigation {
+    enum Target {
+        case attention(CompanionItem?)
+        case budget
+    }
+
+    private(set) var page = UUID()
+    var ready = false
+    private var pending: Target?
+    private var inFlight: UUID?
+
+    mutating func pageEnded() {
+        page = UUID()
+        ready = false
+        inFlight = nil
+    }
+
+    mutating func enqueue(_ target: Target) {
+        pending = target
+        inFlight = nil
+    }
+
+    mutating func beginDelivery() -> (UUID, Target)? {
+        guard ready, let pending, inFlight == nil else { return nil }
+        let id = UUID()
+        inFlight = id
+        return (id, pending)
+    }
+
+    mutating func dispatched(_ id: UUID, succeeded: Bool) {
+        guard inFlight == id else { return }
+        // Dispatch is synchronous, but resolving a side chat or goal is not.
+        if !succeeded { inFlight = nil }
+        else if case .budget = pending { acknowledge(id) }
+    }
+
+    mutating func acknowledge(_ id: UUID) {
+        guard inFlight == id else { return }
+        inFlight = nil
+        pending = nil
+    }
+}
+
 struct CompanionWork: Decodable, Identifiable {
     let id: String
     let title: String
@@ -147,6 +191,37 @@ struct CompanionSnapshot: Decodable {
 struct CompanionUnread: Codable, Equatable {
     let main: Bool
     let goalIds: [String]
+}
+
+struct CompanionUnreadPublisher {
+    private var generation = UUID()
+    private var delivered: (identity: String, unread: CompanionUnread)?
+    private var inFlight: (id: UUID, identity: String, unread: CompanionUnread)?
+
+    mutating func reset() {
+        generation = UUID()
+        delivered = nil
+        inFlight = nil
+    }
+
+    mutating func beginPublish(identity: String, unread: CompanionUnread, force: Bool = false) -> (generation: UUID, id: UUID)? {
+        if !force {
+            if let inFlight, inFlight.identity == identity, inFlight.unread == unread { return nil }
+            if inFlight == nil, let delivered, delivered.identity == identity, delivered.unread == unread { return nil }
+        }
+        let id = UUID()
+        delivered = nil
+        inFlight = (id, identity, unread)
+        return (generation, id)
+    }
+
+    mutating func finishPublish(generation: UUID, id: UUID, succeeded: Bool) {
+        guard self.generation == generation, let current = inFlight, current.id == id else { return }
+        inFlight = nil
+        if succeeded {
+            delivered = (current.identity, current.unread)
+        }
+    }
 }
 
 struct CompanionSpeech: Equatable {

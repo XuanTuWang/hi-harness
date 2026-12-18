@@ -42,8 +42,11 @@ function summarize(snapshot: AttentionInput): AttentionCheckpoint {
   const runs = new Map(snapshot.runtimeRuns?.map((detail) => [detail.run.runId, detail]));
   const inputs = new Map(snapshot.messages.map((m) => [m.messageId, m]));
   const replies = new Map<string, (typeof snapshot.messages)[number]>();
+  const hiddenReplies = new Set<string>();
   const spoken = new Map<string, (typeof snapshot.messages)[number]>();
   for (const m of snapshot.messages) {
+    if (m.role === 'assistant' && m.originRunId && m.displayText === '')
+      hiddenReplies.add(m.originRunId);
     if (!(m.displayText ?? m.text).trim()) continue;
     if (m.role === 'assistant' && m.originRunId) replies.set(m.originRunId, m);
     if (m.sourceRef?.startsWith('speak:' + m.conversationId + ':')) spoken.set(m.sourceRef, m);
@@ -80,6 +83,8 @@ function summarize(snapshot: AttentionInput): AttentionCheckpoint {
     const speech = spoken.get('speak:' + turn.conversationId + ':' + run.runId);
     if (run.trigger.kind === 'human') {
       const reply = replies.get(run.runId) ?? speech;
+      // Only recover raw text for runs without a persisted reply.
+      if (!reply && hiddenReplies.has(run.runId)) return row;
       const answer = reply
         ? (reply.displayText ?? reply.text)
         : run.messages

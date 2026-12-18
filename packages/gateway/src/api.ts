@@ -120,6 +120,7 @@ export interface GatewayDependencies {
     input: { conversationId: string; clientMessageId: string; text: string },
     action: 'install' | 'update' | 'uninstall',
   ): Promise<void>;
+  themes?: import('@hi-harness/plugin-sdk').ThemeCatalogPort;
   pets?: import('@hi-harness/plugin-sdk').PetCatalogPort;
   resolvePetArchive?(
     context: RequestContext,

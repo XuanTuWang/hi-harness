@@ -84,6 +84,32 @@ test('attention reports completed human replies, not tool steps, raw events or a
   assert.equal(result.items[0].systemNotification, true);
 });
 
+test('a hidden final blocks raw text fallback but still allows a visible speak message', () => {
+  const s = fixture();
+  run(s, { answer: 'Internal draft' });
+  s.messages.push({
+    messageId: 'hidden',
+    conversationId: 'main',
+    role: 'assistant',
+    originRunId: 'r1',
+    seq: 2,
+    text: 'Internal draft',
+    displayText: '',
+  });
+  assert.deepEqual(projectAttention(s).items, []);
+
+  s.messages.push({
+    messageId: 'spoken',
+    conversationId: 'main',
+    sourceRef: 'speak:main:r1',
+    seq: 3,
+    text: 'Published answer',
+  });
+  const [item] = projectAttention(s).items;
+  assert.equal(item.messageId, 'spoken');
+  assert.equal(item.summary, 'Published answer');
+});
+
 test('side chat results and pending approvals keep their own notification destination', () => {
   const s = fixture();
   s.conversations.push({ conversationId: 'side', title: '整理思路', purpose: 'history' });

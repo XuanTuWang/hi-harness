@@ -1,5 +1,10 @@
+import { localizePluginDisplay } from '@hi-harness/plugin-sdk/browser';
+import { desktopLanguage } from '../renderer/i18n/locale.js';
+import { previewTheme } from '../renderer/app/themes/desktop-theme.js';
+import { releaseImages, type Skin } from '../renderer/app/themes/catalog.js';
+import { standard, themeSchema, resolveTheme } from '../renderer/app/themes/theme.js';
 import { hhTheme, type HhTheme } from '@hi-harness/design-tokens';
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { wbText } from './style-workbench-copy.js';
 import {
   applyWorkbenchMode,
@@ -17,7 +22,13 @@ export function applyWorkbenchTheme(theme: HhTheme, mode: WorkbenchMode) {
 
 export function useWorkbenchTheme() {
   const [mode, setModeState] = useState<WorkbenchMode>(readWorkbenchMode);
-  const [theme, setTheme] = useState<HhTheme>(() => structuredClone(hhTheme));
+  const [plugin, setPlugin] = useState<Skin>();
+  const [edits, setEdits] = useState<Partial<Record<WorkbenchMode, HhTheme>>>({});
+  const [base, setTheme] = useState<HhTheme>(() => structuredClone(hhTheme));
+  const theme = useMemo(
+    () => edits[mode] ?? (plugin ? resolveTheme(plugin.theme, mode, base) : base),
+    [mode, plugin, edits, base],
+  );
   const [saved, setSaved] = useState<HhTheme>(() => structuredClone(hhTheme));
   const [snapshot, setSnapshot] = useState<ThemeSnapshot>();
   const [loading, setLoading] = useState(true);
@@ -48,8 +59,16 @@ export function useWorkbenchTheme() {
     return () => controller.abort();
   }, [reload]);
   useLayoutEffect(() => {
+    previewTheme(plugin);
     applyWorkbenchTheme(theme, mode);
-  }, [theme, mode]);
+  }, [theme, mode, plugin]);
+  useLayoutEffect(
+    () => () => {
+      previewTheme();
+      releaseImages([]);
+    },
+    [plugin],
+  );
   useEffect(() => {
     const changed = (event: StorageEvent) => {
       if (event.key === workbenchModeStorageKey || event.key === null)
@@ -69,11 +88,18 @@ export function useWorkbenchTheme() {
 
   function update(group: 'colors' | 'metrics', key: string, value: string) {
     setNotice('');
+    if (plugin) {
+      setEdits((current) => ({
+        ...current,
+        [mode]: { ...theme, [group]: { ...theme[group], [key]: value } },
+      }));
+      return;
+    }
     setTheme((current) => ({ ...current, [group]: { ...current[group], [key]: value } }));
   }
 
   async function save() {
-    if (!snapshot?.canSave || saving) return;
+    if (plugin || !snapshot?.canSave || saving) return;
     if (Object.values(theme.colors).some((value) => !CSS.supports('color', value))) {
       setError(wbText('invalid'));
       return;
@@ -115,9 +141,51 @@ export function useWorkbenchTheme() {
       persistWorkbenchMode(next);
       setModeState(next);
     },
-    canSave: snapshot?.canSave ?? false,
+    canSave: !plugin && !!snapshot?.canSave,
+    pluginName: plugin && localizePluginDisplay(plugin.theme, desktopLanguage()).name,
+    async importPackage(file: File) {
+      try {
+        const { readPackage } = await import('../renderer/app/themes/archive.js');
+        const skin = await readPackage(file);
+        setEdits({});
+        setPlugin(skin);
+        setError('');
+        setNotice('');
+      } catch {
+        setError(wbText('invalid'));
+      }
+    },
+    async exportPackage() {
+      try {
+        const { downloadSkin } = await import('../renderer/app/themes/archive.js');
+        const manifest = structuredClone(plugin?.theme ?? standard);
+        for (const key of ['light', 'dark'] as const) {
+          const next = plugin ? edits[key] : base;
+          if (!next) continue;
+          const original = plugin ? resolveTheme(plugin.theme, key, base) : saved;
+          const section = (manifest[key] ??= {});
+          const tokens = (section.tokens ??= {});
+          for (const group of ['colors', 'metrics'] as const) {
+            const diff = (tokens[group] ??= {});
+            for (const [name, value] of Object.entries(next[group])) {
+              if (value !== Reflect.get(original[group], name)) diff[name] = value;
+            }
+          }
+        }
+        await downloadSkin({ theme: themeSchema.parse(manifest), files: plugin?.files ?? {} });
+        setError('');
+      } catch {
+        setError(wbText('invalid'));
+      }
+    },
     source: snapshot?.source ?? 'packages/design-tokens/src/theme.ts',
     reset() {
+      if (plugin) {
+        setPlugin(undefined);
+        setEdits({});
+        setError('');
+        return;
+      }
       setTheme(structuredClone(saved));
       setError('');
       setNotice('');

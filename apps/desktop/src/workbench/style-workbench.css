@@ -136,6 +136,10 @@
   font-weight: 500;
 }
 .wb-save-state {
+  max-width: 160px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -155,7 +159,7 @@
 .wb-save-state.is-dirty i {
   background: var(--accent);
 }
-.wb-header-actions > button {
+.wb-header-actions > :is(button, label) {
   height: var(--hh-button-height);
   padding: 0 var(--hh-button-padding-x);
   border-radius: var(--hh-button-radius);
@@ -1107,7 +1111,7 @@
   .wb-brand strong {
     font-size: 14px;
   }
-  .wb-header-actions > button {
+  .wb-header-actions > :is(button, label) {
     height: var(--hh-button-height-sm);
     font-size: 12px;
     padding-inline: 12px;

@@ -1,0 +1,13 @@
+{
+  "kind": "theme",
+  "id": "official-default",
+  "name": "官方默认",
+  "localization": {
+    "defaultLocale": "zh-CN",
+    "translations": { "en": { "name": "Official Default" } }
+  },
+  "version": "1.0.0",
+  "contractVersion": 1,
+  "light": {},
+  "dark": {}
+}

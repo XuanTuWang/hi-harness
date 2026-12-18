@@ -36,7 +36,8 @@ try {
   run(process.execPath, ['scripts/build/harness-adapter.mjs', '--compile']);
   const projects = (await findWorkspaces()).filter(
     (w) =>
-      Object.hasOwn(manifest.dependencies, w.manifest.name) && w.manifest.hhPlugin?.kind !== 'pet',
+      Object.hasOwn(manifest.dependencies, w.manifest.name) &&
+      !['pet', 'theme'].includes(w.manifest.hhPlugin?.kind),
   );
   run('pnpm', ['exec', 'tsc', '-b', ...projects.map((w) => w.directory)]);
   run(process.execPath, ['scripts/build/runtime-assets.mjs']);
@@ -160,8 +161,8 @@ try {
   });
   const release = JSON.parse(releaseText);
   await writeFile(join(product, 'release-config.json'), releaseText);
-  const { installEditionPets } = await import('./desktop-assets.mjs');
-  const additionalPackages = await installEditionPets(deployed);
+  const { installEditionAssets } = await import('./desktop-assets.mjs');
+  const additionalPackages = await installEditionAssets(deployed);
   const toolsFile =
     process.platform === 'darwin'
       ? manifest.hhMacOSBuild

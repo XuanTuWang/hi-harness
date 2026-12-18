@@ -1,3 +1,5 @@
 {"id":"slow-reply","checks":[{"stage":"notification","unitId":"review","predicate":"projected","expected":true}]}
 {"id":"automatic","checks":[{"stage":"notification","unitId":"review","predicate":"projected","expected":false}]}
 {"id":"quick-reply","checks":[{"stage":"notification","unitId":"review","predicate":"projected","expected":false}]}
+{"id":"visible-final","checks":[{"stage":"notification","unitId":"review","predicate":"projected","expected":true}]}
+{"id":"hidden-final","checks":[{"stage":"notification","unitId":"review","predicate":"projected","expected":false}]}

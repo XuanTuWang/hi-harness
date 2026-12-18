@@ -374,8 +374,7 @@ export class Harness {
     options: SessionOptions = {},
   ): Promise<ConversationTransfer> {
     await this.requireAction('transferConversation', { nativeSessionId: nativeId }, target);
-    const messages: { role: 'user' | 'assistant'; text: string }[] = [];
-    let pages = 0;
+    const pages: { role: 'user' | 'assistant'; text: string }[][] = [];
     let cursor: string | undefined;
     do {
       const page = await this.driver.readHistorySession!(nativeId, cursor);
@@ -384,10 +383,11 @@ export class Harness {
         page.session.nativeSessionVersion !== options.expectedNativeSessionVersion
       )
         throw new Error('Native session identity mismatch');
-      messages.push(...page.messages.map(({ role, text }) => ({ role, text })));
-      pages++;
+      pages.push(page.messages.map(({ role, text }) => ({ role, text })));
       cursor = page.nextCursor;
     } while (cursor);
+    // History cursors go backwards, but each page is already chronological.
+    const messages = pages.reverse().flat();
     const source = { harness: this.driver.name, nativeSessionId: nativeId };
     const transcript = JSON.stringify({ source, messages });
     const { expectedNativeSessionVersion: _sourceVersion, ...targetOptions } = options;
@@ -406,7 +406,7 @@ export class Harness {
       session,
       resumeOptions: structuredClone(resumeOptions),
       source,
-      copied: { messages: messages.length, pages },
+      copied: { messages: messages.length, pages: pages.length },
       losses: [
         'tool state',
         'hidden context',
@@ -535,11 +535,11 @@ export class Harness {
 
   private async readConversationReference(nativeId: string) {
     const page = await this.readConversation(nativeId);
-    const messages = [...page.messages];
+    const pages = [page.messages];
     let cursor = page.nextCursor;
     while (cursor) {
       const next = await this.readConversation(nativeId, cursor);
-      messages.push(...next.messages);
+      pages.push(next.messages);
       cursor = next.nextCursor;
     }
     return {
@@ -551,7 +551,7 @@ export class Harness {
         : {}),
       ...optional('metadata', page.session.metadata),
       ...(page.session.metadata?.projectId ? { projectId: page.session.metadata.projectId } : {}),
-      messages,
+      messages: pages.reverse().flat(),
     };
   }
 

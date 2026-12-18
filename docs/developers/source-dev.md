@@ -18,6 +18,8 @@ On macOS, start the runtime and desktop app together:
 pnpm dev
 ```
 
+On macOS, the desktop reloads the main or setup page if its WebKit process stops. If the reload fails or the process stops again within 30 seconds, choose **Reload Page**. The Runtime keeps running. If you open a result from the desktop pet during recovery, the app keeps the latest request even if the page stops again while opening a side chat or goal. Retrying opens the conversation without sending the message again.
+
 To work on the service alone, use:
 
 ```sh

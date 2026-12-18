@@ -15,15 +15,23 @@ export async function configure(selected) {
       await readFile(resolve(process.env.HH_EVAL_RUNTIME_CONFIG)),
     );
   }
-  if (process.env.HH_EVAL_JEV_URL && selected.some((c) => c.environment.builder === 'decision'))
-    metadata.decisionEndpointHash = digest(process.env.HH_EVAL_JEV_URL);
+  const decisionConfig = process.env.HH_EVAL_DECISION_CONFIG;
+  if (selected.some((c) => c.environment.builder === 'decision')) {
+    if (decisionConfig)
+      metadata.decisionConfigHash = digest(await readFile(resolve(decisionConfig)));
+    else if (process.env.HH_EVAL_JEV_URL)
+      metadata.decisionEndpointHash = digest(process.env.HH_EVAL_JEV_URL);
+  }
   function environmentFor({ environment }) {
     if (environment.builder === 'main' && process.env.HH_EVAL_RUNTIME_CONFIG)
       return {
         HH_EVAL_PROFILE: process.env.HH_EVAL_PROFILE,
         HH_EVAL_RUNTIME_CONFIG: resolve(process.env.HH_EVAL_RUNTIME_CONFIG),
       };
-    if (environment.builder === 'decision') return { HH_EVAL_JEV_URL: process.env.HH_EVAL_JEV_URL };
+    if (environment.builder === 'decision')
+      return decisionConfig
+        ? { HH_EVAL_DECISION_CONFIG: resolve(decisionConfig) }
+        : { HH_EVAL_JEV_URL: process.env.HH_EVAL_JEV_URL };
     return {};
   }
 

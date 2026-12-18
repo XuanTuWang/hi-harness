@@ -2690,12 +2690,12 @@ button.processing-bubble > svg:last-child {
 .chat-view .messages {
   flex: 1;
   --history-start: calc(var(--chat-header-height, var(--chat-header-space)) + 12px);
-  --history-end: calc(var(--chat-footer-height, 0px) + var(--chat-composer-fade-height) + 8px);
+  --history-end: calc(var(--chat-footer-height, 0px) + var(--chat-composer-fade-height) + 44px);
   padding-block: var(--history-start) var(--history-end);
   scroll-padding-block: var(--history-start) var(--history-end);
 }
 .chat-view:has(.composer-inspiration) .messages {
-  --history-end: calc(var(--chat-footer-height, 0px) + var(--chat-composer-fade-height) + 38px);
+  --history-end: calc(var(--chat-footer-height, 0px) + var(--chat-composer-fade-height) + 56px);
 }
 .chat-plugin-slot:not(:empty) {
   margin: 12px 0;

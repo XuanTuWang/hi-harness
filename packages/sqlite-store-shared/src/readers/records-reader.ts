@@ -259,6 +259,12 @@ function queryConversationRows(
         add(nonterminal);
         index = 'records_chat_work_nonterminal';
       }
+      if (query.unresolvedOutcome) {
+        add(
+          `(json_extract(value,'$.view.state')='unknown_outcome' OR
+            (json_extract(value,'$.outcomeUnconfirmed')=1 AND ${workRun}<>''))`,
+        );
+      }
       if (query.historyExceptionsAfter !== undefined) {
         const exceptional = `json_extract(value,'$.background') IS NOT NULL OR json_extract(value,'$.outcomeUnconfirmed')=1 OR ${unfinished}`;
         add(`(${exceptional} OR json_extract(value,'$.view.state')='cancelled')`);

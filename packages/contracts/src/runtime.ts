@@ -188,6 +188,8 @@ export type RuntimeFailureReason =
   | 'runtime_timeout'
   | 'runtime_wake_interrupted'
   | 'runtime_connection_lost'
+  | 'image_input_unavailable'
+  | 'image_input_limit'
   | 'image_input_unsupported';
 
 /** Observed model usage; cache/reasoning counts are subsets, not extra tokens. */

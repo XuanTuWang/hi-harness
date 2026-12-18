@@ -48,6 +48,9 @@
       "path": "../../plugins/decisions/openai"
     },
     {
+      "path": "../../plugins/decisions/gemini"
+    },
+    {
       "path": "../../plugins/channels/windows-notifications"
     },
     {

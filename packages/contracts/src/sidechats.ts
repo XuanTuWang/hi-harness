@@ -49,6 +49,20 @@ export interface SidechatSummary {
   folderId: string | null;
   archived: boolean;
   createdAt: string;
+  sidechatOrigin?: 'hh' | 'external';
+  /** Time of the current turn's last state change, absent for a new draft. */
+  updatedAt?: string;
+  runtimeKind?: RuntimeKind;
+  sourceLabel?: string;
+  external?: boolean;
+  repo?: string;
+  branch?: string;
+  status?: 'running' | 'attention' | 'review' | 'done';
+  toolCount?: number;
+  patchedFileCount?: number;
+  summaryLine?: string;
+  autoSettled?: boolean;
+  settledReason?: 'inactive' | 'spoken_to_main' | 'pr_closed' | 'task_done';
 }
 export interface SidechatWorkspace {
   nextCursor?: string;

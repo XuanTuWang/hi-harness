@@ -374,6 +374,7 @@ export interface DriverPort {
     cursor?: string,
     afterTurnId?: string,
   ): Promise<SidechatTurnPage>;
+  /** Messages are chronological within a page. nextCursor leads to older messages. */
   readHistorySession?(
     nativeId: string,
     cursor?: string,

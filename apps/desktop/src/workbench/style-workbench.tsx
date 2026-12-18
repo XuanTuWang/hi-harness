@@ -1233,14 +1233,38 @@ export function StyleWorkbench() {
               {wbText('darkMode')}
             </UiSwitch>
           </div>
+          <label className="wb-reset" style={{ position: 'relative', overflow: 'hidden' }}>
+            {t('skin.import')}
+            <input
+              type="file"
+              accept=".zip,.json"
+              aria-label={t('skin.import')}
+              style={{ position: 'absolute', inset: 0, opacity: 0, cursor: 'pointer' }}
+              disabled={state.loading || state.saving}
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = '';
+                if (file) void state.importPackage(file);
+              }}
+            />
+          </label>
+          <button
+            type="button"
+            className="wb-reset"
+            disabled={state.loading || state.saving}
+            onClick={() => void state.exportPackage()}
+          >
+            {t('skin.export')}
+          </button>
           <span className={`wb-save-state ${state.changed ? 'is-dirty' : ''}`}>
             <i />
-            {state.changed ? `${state.changed} ${wbText('changes')}` : wbText('unchanged')}
+            {state.pluginName ??
+              (state.changed ? `${state.changed} ${wbText('changes')}` : wbText('unchanged'))}
           </span>
           <button
             type="button"
             className="wb-reset"
-            disabled={!state.changed || state.saving}
+            disabled={(!state.changed && !state.pluginName) || state.saving}
             data-ui-tooltip={wbText('resetHint')}
             onClick={state.reset}
           >

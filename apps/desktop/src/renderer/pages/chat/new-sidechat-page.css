@@ -1,0 +1,50 @@
+.chat-view.sidechat.new-sidechat-page {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  min-inline-size: 0;
+  container-type: inline-size;
+}
+
+.chat-view.sidechat.new-sidechat-page > .chat-header-controls {
+  grid-area: 1 / 1;
+  position: relative;
+  z-index: 4;
+}
+
+.chat-view.sidechat.new-sidechat-page > .new-sidechat-center {
+  grid-area: 2 / 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  min-block-size: 0;
+  min-inline-size: 0;
+  overflow-y: auto;
+  padding-inline: 0;
+  padding-block: var(--hh-space-4) calc(var(--hh-space-4) + 2 * var(--hh-space-6));
+}
+
+.new-sidechat-stack {
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--hh-space-4);
+  width: calc(100% - var(--chat-content-gutter));
+  max-width: var(--hh-chat-content-width);
+  padding-inline-start: var(--hh-chat-column-inset);
+  margin: auto;
+}
+
+.new-sidechat-page .new-sidechat-hero h1 {
+  font-size: clamp(1.125rem, 3cqi, 1.5rem);
+  overflow-wrap: anywhere;
+}
+
+.app-main:has(> .chat-view.new-sidechat-page:not([hidden])) > .app-header {
+  background: none;
+}
+
+@media (max-height: 620px) {
+  .chat-view.sidechat.new-sidechat-page > .new-sidechat-center {
+    padding-block: var(--hh-space-3);
+  }
+}

@@ -630,3 +630,42 @@ test('readReference enforces capability gate and observation on driver.readHisto
   assert.equal(ref.content, '用户：\nHello');
   assert.deepEqual(spans, [{ name: 'harness.api.history.readReference', outcome: 'completed' }]);
 });
+
+test('transfer and reference keep older pages first even when a turn spans pages', async (t) => {
+  const messages = [
+    { id: 'a', role: 'user', text: 'Use red' },
+    { id: 'b', role: 'assistant', text: 'Red selected' },
+    { id: 'c', role: 'user', text: 'Change to blue' },
+    { id: 'd', role: 'assistant', text: 'Blue selected' },
+  ];
+  const source = setup({
+    describeCapabilities: async () =>
+      fixtureCapabilities({
+        'history.read': { status: 'supported' },
+        'history.search': { status: 'supported' },
+      }),
+    async readHistorySession(nativeSessionId, cursor) {
+      const session = { nativeSessionId, nativeSessionVersion: 'v1', title: 'Decision' };
+      if (!cursor) return { session, messages: messages.slice(3), nextCursor: 'previous' };
+      if (cursor === 'previous')
+        return { session, messages: messages.slice(1, 3), nextCursor: 'first' };
+      assert.equal(cursor, 'first');
+      return { session, messages: messages.slice(0, 1) };
+    },
+  });
+  const target = setup();
+  t.after(async () => {
+    await source.h.dispose();
+    await target.h.dispose();
+  });
+  const transfer = await source.h.transferConversation(target.h, 'thread', {
+    expectedNativeSessionVersion: 'v1',
+  });
+  assert.deepEqual(transfer.copied, { pages: 3, messages: 4 });
+  const prompt = target.calls[0][1].systemPrompt;
+  assert.deepEqual(
+    JSON.parse(prompt.split('\n').at(-1)).messages,
+    messages.map(({ role, text }) => ({ role, text })),
+  );
+  assert.deepEqual((await source.h.readReference('thread')).messages, messages);
+});

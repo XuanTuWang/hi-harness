@@ -18,6 +18,17 @@ export async function writeDependencyNotices(modules, destination) {
   await writeFile(destination, [...notices].join('\n\n') + '\n');
 }
 
+export async function compactPluginAssets(dist, plugin) {
+  const source = resolve(dist, plugin.assets);
+  const folder = plugin.manifest.kind === 'theme' ? 'themes' : 'pets';
+  plugin.assets = './' + folder + '/' + plugin.manifest.id;
+  for (const file of plugin.files) {
+    const target = resolve(dist, plugin.assets, file.path);
+    await mkdir(dirname(target), { recursive: true });
+    await cp(join(source, file.path), target);
+  }
+}
+
 export async function compactRuntime(resources, stage) {
   const app = join(resources, 'app');
   const dist = await realpath(join(app, 'dist'));
@@ -44,15 +55,7 @@ export async function compactRuntime(resources, stage) {
         await cp(sourceAssets, resolve(dist, plugin.assets), { recursive: true });
       }
     }
-    if (plugin.files && plugin.assets) {
-      const source = resolve(dist, plugin.assets);
-      plugin.assets = './pets/' + plugin.manifest.id;
-      for (const file of plugin.files) {
-        const target = resolve(dist, plugin.assets, file.path);
-        await mkdir(dirname(target), { recursive: true });
-        await cp(join(source, file.path), target);
-      }
-    }
+    if (plugin.files && plugin.assets) await compactPluginAssets(dist, plugin);
   }
   const hh = join(installed, '@hi-harness');
   const adapter = join(hh, 'harness-adapter/dist');

@@ -55,6 +55,18 @@ struct BridgeError: Error { let code: String }
             precondition(ContinuousClock.now < deadline, "image preview did not load")
             try await Task.sleep(for: .milliseconds(50))
         }
+        // A manually themed title bar must not mask changes to the system appearance.
+        let originalAppearance = NSApp.appearance
+        defer { NSApp.appearance = originalAppearance }
+        for dark in [false, true, false] {
+            window.appearance = NSAppearance(named: dark ? .aqua : .darkAqua)
+            NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            let until = ContinuousClock.now + .seconds(3)
+            while (try await web.evaluateJavaScript("matchMedia('(prefers-color-scheme: dark)').matches") as? Bool) != dark {
+                precondition(ContinuousClock.now < until, "WebKit followed the window instead of the system")
+                try await Task.sleep(for: .milliseconds(30))
+            }
+        }
         let language = try await web.evaluateJavaScript("document.documentElement.lang") as? String
         precondition(language == (english ? "en" : "zh-CN"))
         let labels = try await web.evaluateJavaScript("[document.querySelector('img').alt, ...[...document.querySelectorAll('[aria-label]')].map(el => el.getAttribute('aria-label'))]") as! [String]

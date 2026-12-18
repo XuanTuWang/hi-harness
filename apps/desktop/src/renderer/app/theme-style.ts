@@ -79,16 +79,33 @@ export function applyDesktopTheme(theme: HhTheme, target: Document = document) {
 
 let lastWindowTheme = '';
 
+function opaqueHexColor(color: string, backdrop: string) {
+  if (/^#[\da-f]{6}$/i.test(color)) return color;
+  if (!/^#[\da-f]{8}$/i.test(color)) return color;
+  const base = /^#[\da-f]{6}$/i.test(backdrop) ? backdrop : '#ffffff';
+  const alpha = parseInt(color.slice(7, 9), 16) / 255;
+  const channels = [1, 3, 5].map((offset) => {
+    const fg = parseInt(color.slice(offset, offset + 2), 16);
+    const bg = parseInt(base.slice(offset, offset + 2), 16);
+    return Math.round(fg * alpha + bg * (1 - alpha))
+      .toString(16)
+      .padStart(2, '0');
+  });
+  return '#' + channels.join('');
+}
+
 /** 原生标题栏使用解析后的导航色；iframe 预览不能改变宿主窗口外观。 */
 function syncWindowTheme(target: Document, dark: boolean) {
   const owner = target.defaultView;
   if (target !== document || !target.body || !owner || owner.top !== owner) return;
   try {
-    const value = owner
-      .getComputedStyle(target.documentElement)
-      .getPropertyValue('--navigation')
-      .trim();
-    const background = resolvedColor(value);
+    const styles = owner.getComputedStyle(target.documentElement);
+    const value = styles.getPropertyValue('--navigation').trim();
+    const appBase = resolvedColor(styles.getPropertyValue('--app').trim());
+    const background = opaqueHexColor(
+      resolvedColor(value),
+      /^#[\da-f]{6}$/i.test(appBase) ? appBase : dark ? '#18181b' : '#fefdfc',
+    );
     if (!/^#[\da-f]{6}$/i.test(background)) return;
     target.querySelector('meta[name="theme-color"]')?.setAttribute('content', background);
     const bridge = owner.webkit?.messageHandlers?.hh;

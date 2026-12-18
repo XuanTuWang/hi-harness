@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { join } from 'node:path';
@@ -86,6 +86,81 @@ test('public Event Judge uses a local provider and measures do, wait and record 
   }
   assert.equal(report.metrics.find((m) => m.predicate === 'wait').precision, null);
   assert.ok(report.metrics.find((m) => m.predicate === 'do').TP > 0);
+});
+
+test('Event Judge loads Gemini Decisions from a local config without archiving its key', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'hh-judge-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'provider.json');
+  const requests = [];
+  const server = createServer(async (req, res) => {
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const { model, questions, input } = JSON.parse(raw);
+    requests.push([model, typeof input, req.headers['x-goog-api-key']]);
+    const payments = input.includes('new payments callback interface draft');
+    const answers = Object.fromEntries(
+      Object.keys(questions).map((id, i) => {
+        if ('trash' in questions[id].criteria) {
+          const keep = i === 0 || i === 3;
+          return [
+            id,
+            {
+              type: 'choice',
+              choice: keep ? 'record' : 'trash',
+              confidence: 1,
+              probabilities: { record: Number(keep), trash: Number(!keep) },
+            },
+          ];
+        }
+        const act = (i === 0) === payments;
+        return [
+          id,
+          {
+            type: 'choice',
+            choice: act ? 'do' : 'record',
+            confidence: 1,
+            probabilities: { do: Number(act), wait: 0, record: Number(!act) },
+          },
+        ];
+      }),
+    );
+    res.end(
+      JSON.stringify({ answers, usage: { total_input_tokens: 321, total_output_tokens: 0 } }),
+    );
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const token = 'local-judge-test-key';
+  await writeFile(
+    file,
+    JSON.stringify({
+      provider: 'gemini-decisions',
+      token,
+      endpoint: 'http://127.0.0.1:' + server.address().port + '/v1beta/decisions',
+    }),
+    { mode: 0o600 },
+  );
+  const report = await suite(t, ['--stage', 'event-judge'], { HH_EVAL_DECISION_CONFIG: file });
+  const before = requests.length;
+  assert.ok(before > 0);
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    [join(root, '../packages/memory/evals/decision-admission.mjs')],
+    { env: { PATH: process.env.PATH, HH_EVAL_DECISION_CONFIG: file }, timeout: 30000 },
+  );
+  const { correct, total, elapsedMs, tokens } = JSON.parse(stdout);
+  assert.equal(correct, 4);
+  assert.equal(total, 4);
+  assert.ok(elapsedMs >= 0);
+  assert.deepEqual(tokens, { inputTokens: 321, outputTokens: 0 });
+  assert.equal(requests.length, before + 1);
+  for (const fields of requests) assert.deepEqual(fields, ['gemini-decision-2', 'string', token]);
+  assert.ok(report.trace.every(({ events }) => events.some((e) => e.kind === 'judge.decision')));
+  assert.ok(report.metrics.find((m) => m.predicate === 'do').TP > 0);
+  assert.ok(!JSON.stringify(report).includes(token));
+  assert.ok(!JSON.stringify(report).includes(file));
 });
 
 test('Main Goal adapter correlates the human turn and excludes unrelated usage', async (t) => {

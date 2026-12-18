@@ -1,13 +1,13 @@
 {
   "id": "notifications.attention",
-  "revision": 1,
+  "revision": 2,
   "suites": ["offline", "notifications"],
   "scope": "stage",
   "adapter": "notification",
   "environment": "./environment.json",
   "dataset": {
     "id": "notifications.attention",
-    "revision": 1,
+    "revision": 2,
     "inputs": "./inputs.jsonl",
     "labels": "./labels.jsonl"
   },

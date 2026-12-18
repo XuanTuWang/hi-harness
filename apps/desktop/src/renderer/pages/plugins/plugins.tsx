@@ -34,6 +34,7 @@ const stateNames = {
 } as const;
 
 const kinds = {
+  theme: 'skin.title',
   pet: 'plugins.kind.pet',
   extension: 'plugins.kind.extension',
   channel: 'plugins.kind.channel',

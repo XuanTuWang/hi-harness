@@ -192,7 +192,7 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
         if let archive {
             request.httpBody = archive
             request.setValue("application/zip", forHTTPHeaderField: "Content-Type")
-            request.setValue(expectedDigest, forHTTPHeaderField: "X-HH-Pet-Expected-Digest")
+            request.setValue(expectedDigest, forHTTPHeaderField: path.hasPrefix("/v1/themes/") ? "X-HH-Asset-Expected-Digest" : "X-HH-Pet-Expected-Digest")
         }
         let (data, response) = try await transport.session.data(for: request)
         guard version == identity.revision else { throw BridgeError(code: "identity_changed") }

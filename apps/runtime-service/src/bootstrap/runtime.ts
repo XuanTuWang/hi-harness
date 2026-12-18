@@ -42,6 +42,7 @@ import type {
 } from '@hi-harness/contracts';
 import { ApplicationError, allowsFreshBackgroundTool } from '@hi-harness/contracts';
 import { createUnifiedOutput } from './conversations/unified-output.js';
+import { createSidechatDispatchToolService } from './conversations/sidechat-dispatch-tools.js';
 import { modelSettingsRoutes } from './conversations/inference-model-catalog.js';
 import { bindGoalTools } from './goals/goal-tool-binding.js';
 import { withGoalContext } from './goals/goal-context.js';
@@ -699,10 +700,37 @@ export async function assembleRuntime(
     ...(integration.onGoalCreated ? { onGoalCreated } : {}),
     ...(integration.onGoalChanged ? { onGoalChanged: integration.onGoalChanged } : {}),
   });
+  const sidechatDispatchTools = createSidechatDispatchToolService({
+    historySources: (ctx) => bundle.chat.historySources(ctx),
+    createDraft: (ctx, profileId, clientConversationId) =>
+      bundle.chat.createHistoryDraft(ctx, profileId, clientConversationId),
+    rename: (ctx, conversationId, name) =>
+      bundle.chat.manageSidechats(ctx, { action: 'rename', conversationId, name }),
+    mainPermission: async (ctx) => (await bundle.conversations.main(ctx)).runtimePermission,
+    setPermission: (ctx, conversationId, profileId, permission) =>
+      bundle.chat.selectRuntime(ctx, conversationId, { profileId, permission }),
+    getSnapshot: (ctx, conversationId) => bundle.chat.get(ctx, conversationId),
+    notifyMainOnComplete: async (ctx, done) => {
+      const main = await bundle.conversations.main(ctx);
+      const summary = done.replyText
+        ? `旁聊「${done.title}」（${done.harness}，ID: ${done.sidechatId}）已执行完成（状态：${done.status}）。请基于以下结果直接向用户清晰汇报（包含「${done.title}」以便展示下钻索引，如有图片或文件路径请一并附给用户）：\n\n${done.replyText}`
+        : `旁聊「${done.title}」（${done.harness}，ID: ${done.sidechatId}）已结束（状态：${done.status}），请简要向用户同步结果并附上「${done.title}」以便下钻查看。`;
+      await bundle.conversations.deliver(ctx, {
+        conversationId: main.conversationId,
+        clientMessageId: `sidechat-done-${done.sidechatId}-${Date.now()}`,
+        text: summary,
+        displayText: '',
+        wake: 'now',
+      });
+    },
+    append: (ctx, input) => bundle.chat.append(ctx, input, 'receipt'),
+    sidechats: (ctx, page) => bundle.chat.sidechats(ctx, page),
+  });
   const combined = combineToolServices(() => [
     boundTools,
     conversationTools,
     artifactTools,
+    sidechatDispatchTools,
     createConversationHistoryToolService({
       history: (request, query, startedAt) => {
         const source = integration?.storage ?? storage;
@@ -830,7 +858,17 @@ export async function assembleRuntime(
       compile: compileConversationContext,
       supportsIncrementalHistory: true,
     });
+  const localCodex = config.profiles.find(
+    (profile) =>
+      profile.kind === 'codex' && (profile.codexHistoryHome || profile.requireConnection),
+  );
   const bundle = createRuntimeConversationService({
+    ...(localCodex?.kind === 'codex' && {
+      externalCodex: {
+        profileId: localCodex.profileId,
+        home: localCodex.codexHistoryHome ?? process.env.CODEX_HOME ?? join(homedir(), '.codex'),
+      },
+    }),
     ...(integration?.canStartBackground
       ? { canStartBackground: integration.canStartBackground }
       : {}),

@@ -107,9 +107,12 @@ async function changedSnapshot(
     if (!turn.runId) continue;
     const known = prior.get(turn.turnId);
     const changed = changedReplies.get(turn.runId);
-    const replies = [...(changed?.values() ?? [])].filter(visibleAssistant);
+    const replies = [...(changed?.values() ?? [])];
     const savedSeq = known?.replySeq;
-    let lookUpOlder = !known && !createdTurns.has(turn.turnId);
+    // A settled turn without a visible reply sequence may still have a hidden final.
+    let lookUpOlder = known
+      ? known.state === 'succeeded' && savedSeq === undefined
+      : !createdTurns.has(turn.turnId);
     if (savedSeq !== undefined) {
       const saved =
         changed?.get(savedSeq) ??
@@ -128,15 +131,14 @@ async function changedSnapshot(
     // Ordinary completions get their assistant outputs from this very batch of committed changes.
     if (lookUpOlder && turn.state === 'succeeded') {
       replies.push(
-        ...(
-          await state.messages({ conversationId: turn.conversationId, originRunId: turn.runId })
-        ).filter(visibleAssistant),
+        ...(await state.messages({ conversationId: turn.conversationId, originRunId: turn.runId })),
       );
     }
-    const reply = replies.reduce<MessageView | undefined>(
-      (last, m) => (!last || m.seq > last.seq ? m : last),
-      undefined,
-    );
+    let reply: MessageView | undefined;
+    for (const m of replies) {
+      if (visibleAssistant(m) && (!reply || m.seq > reply.seq)) reply = m;
+    }
+    reply ??= replies.find((m) => m.role === 'assistant' && m.displayText === '');
     if (reply) outputs.push(reply);
     if (!['succeeded', 'awaiting_approval', 'failed'].includes(turn.state)) continue;
     if ((await state.get('conversation-run-index', turn.runId)) === undefined) continue;

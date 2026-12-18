@@ -15,6 +15,7 @@ packages:
   - plugins/observability/*
   - plugins/extensions/*
   - plugins/pets/*
+  - plugins/themes/*
   - plugins/agent-definitions/*
   - plugins/storage/*
   - '!apps/native/**'

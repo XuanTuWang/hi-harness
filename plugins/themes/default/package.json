@@ -1,0 +1,16 @@
+{
+  "name": "@hi-harness/theme-default",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./theme.json",
+    "./manifest": "./theme.json"
+  },
+  "files": [
+    "theme.json"
+  ],
+  "hhPlugin": {
+    "kind": "theme"
+  }
+}

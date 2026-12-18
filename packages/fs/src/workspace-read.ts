@@ -198,8 +198,8 @@ const readU32BE = (b: Uint8Array, o: number) =>
 const readU32LE = (b: Uint8Array, o: number) =>
   (b[o]! | (b[o + 1]! << 8) | (b[o + 2]! << 16) | ((b[o + 3]! << 24) >>> 0)) >>> 0;
 
-function isValidPng(bytes: Uint8Array): boolean {
-  if (bytes.length < 45) return false;
+function readPngDimensions(bytes: Uint8Array): { width: number; height: number } | null {
+  if (bytes.length < 45) return null;
   if (
     bytes[0] !== 0x89 ||
     bytes[1] !== 0x50 ||
@@ -210,14 +210,14 @@ function isValidPng(bytes: Uint8Array): boolean {
     bytes[6] !== 0x1a ||
     bytes[7] !== 0x0a
   )
-    return false;
+    return null;
   let offset = 8;
-  let sawIhdr = false;
+  let dimensions: { width: number; height: number } | null = null;
   let sawIdat = false;
   let sawIend = false;
   while (offset + 12 <= bytes.length) {
     const length = readU32BE(bytes, offset);
-    if (length > bytes.length - offset - 12) return false;
+    if (length > bytes.length - offset - 12) return null;
     const type = String.fromCharCode(
       bytes[offset + 4]!,
       bytes[offset + 5]!,
@@ -225,8 +225,8 @@ function isValidPng(bytes: Uint8Array): boolean {
       bytes[offset + 7]!,
     );
     const dataStart = offset + 8;
-    if (!sawIhdr) {
-      if (type !== 'IHDR' || length !== 13) return false;
+    if (!dimensions) {
+      if (type !== 'IHDR' || length !== 13) return null;
       const width = readU32BE(bytes, dataStart);
       const height = readU32BE(bytes, dataStart + 4);
       const bitDepth = bytes[dataStart + 8]!;
@@ -236,58 +236,58 @@ function isValidPng(bytes: Uint8Array): boolean {
         ![1, 2, 4, 8, 16].includes(bitDepth) ||
         ![0, 2, 3, 4, 6].includes(colorType)
       )
-        return false;
-      sawIhdr = true;
+        return null;
+      dimensions = { width, height };
     } else if (type === 'IDAT') {
       sawIdat = true;
     } else if (type === 'IEND') {
-      if (length !== 0) return false;
+      if (length !== 0) return null;
       sawIend = true;
       break;
     }
     offset += 12 + length;
   }
-  return sawIhdr && sawIdat && sawIend;
+  return dimensions && sawIdat && sawIend ? dimensions : null;
 }
 
-function isValidJpeg(bytes: Uint8Array): boolean {
-  if (bytes.length < 32 || bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff)
-    return false;
+function readJpegDimensions(bytes: Uint8Array): { width: number; height: number } | null {
+  if (bytes.length < 32 || bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff) return null;
   let offset = 2;
-  let sawSof = false;
+  let dimensions: { width: number; height: number } | null = null;
   while (offset + 4 <= bytes.length) {
-    if (bytes[offset] !== 0xff) return false;
+    if (bytes[offset] !== 0xff) return null;
     while (offset < bytes.length && bytes[offset] === 0xff) offset++;
-    if (offset >= bytes.length) return false;
+    if (offset >= bytes.length) return null;
     const marker = bytes[offset++]!;
     if (marker === 0xd9) break;
     if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) continue;
-    if (offset + 2 > bytes.length) return false;
+    if (offset + 2 > bytes.length) return null;
     const segLen = readU16BE(bytes, offset);
-    if (segLen < 2 || offset + segLen > bytes.length) return false;
+    if (segLen < 2 || offset + segLen > bytes.length) return null;
     if (
       (marker >= 0xc0 && marker <= 0xc3) ||
       (marker >= 0xc5 && marker <= 0xc7) ||
       (marker >= 0xc9 && marker <= 0xcb) ||
       (marker >= 0xcd && marker <= 0xcf)
     ) {
-      if (segLen < 7) return false;
-      if (!validImageDimensions(readU16BE(bytes, offset + 5), readU16BE(bytes, offset + 3)))
-        return false;
-      sawSof = true;
+      if (segLen < 7) return null;
+      const width = readU16BE(bytes, offset + 5);
+      const height = readU16BE(bytes, offset + 3);
+      if (!validImageDimensions(width, height)) return null;
+      dimensions = { width, height };
     } else if (marker === 0xda) {
       for (let i = bytes.length - 2; i >= offset + segLen; i--) {
-        if (bytes[i] === 0xff && bytes[i + 1] === 0xd9) return sawSof;
+        if (bytes[i] === 0xff && bytes[i + 1] === 0xd9) return dimensions;
       }
-      return false;
+      return null;
     }
     offset += segLen;
   }
-  return false;
+  return null;
 }
 
-function isValidGif(bytes: Uint8Array): boolean {
-  if (bytes.length < 20) return false;
+function readGifDimensions(bytes: Uint8Array): { width: number; height: number } | null {
+  if (bytes.length < 20) return null;
   if (
     bytes[0] !== 0x47 ||
     bytes[1] !== 0x49 ||
@@ -296,14 +296,16 @@ function isValidGif(bytes: Uint8Array): boolean {
     (bytes[4] !== 0x37 && bytes[4] !== 0x39) ||
     bytes[5] !== 0x61
   )
-    return false;
-  if (!validImageDimensions(readU16LE(bytes, 6), readU16LE(bytes, 8))) return false;
+    return null;
+  const width = readU16LE(bytes, 6);
+  const height = readU16LE(bytes, 8);
+  if (!validImageDimensions(width, height)) return null;
   const paletteSize = (flags: number) => (flags & 0x80 ? 6 << (flags & 7) : 0);
   let pos = 13 + paletteSize(bytes[10]!);
   let sawFrame = false;
   while (pos < bytes.length) {
     const code = bytes[pos++];
-    if (code === 0x3b) return sawFrame && pos === bytes.length;
+    if (code === 0x3b) return sawFrame && pos === bytes.length ? { width, height } : null;
     if (code === 0x21) {
       pos++; // Extension label, followed by data sub-blocks.
     } else if (code === 0x2c) {
@@ -311,16 +313,16 @@ function isValidGif(bytes: Uint8Array): boolean {
         pos + 9 > bytes.length ||
         !validImageDimensions(readU16LE(bytes, pos + 4), readU16LE(bytes, pos + 6))
       )
-        return false;
+        return null;
       pos += 9 + paletteSize(bytes[pos + 8]!);
       const codeSize = bytes[pos++];
-      if (codeSize === undefined || codeSize < 2 || codeSize > 8 || !bytes[pos]) return false;
+      if (codeSize === undefined || codeSize < 2 || codeSize > 8 || !bytes[pos]) return null;
       sawFrame = true;
-    } else return false;
+    } else return null;
     while (pos < bytes.length && bytes[pos]) pos += 1 + bytes[pos]!;
     pos++; // Sub-block terminator.
   }
-  return false;
+  return null;
 }
 
 function webpFrame(
@@ -328,57 +330,85 @@ function webpFrame(
   start: number,
   end: number,
   allowAnimation: boolean,
-): boolean {
-  let found = false;
+): { width: number; height: number } | null {
+  let canvas: { width: number; height: number } | null = null;
+  let frameDimensions: { width: number; height: number } | null = null;
   for (let pos = start; pos < end; ) {
-    if (pos + 8 > end) return false;
+    if (pos + 8 > end) return null;
     const tag = String.fromCharCode(...bytes.subarray(pos, pos + 4));
     const size = readU32LE(bytes, pos + 4);
     const data = pos + 8;
     pos = data + size + (size & 1);
-    if (pos > end) return false;
+    if (pos > end) return null;
     if (tag === 'VP8 ') {
+      const width = readU16LE(bytes, data + 6) & 0x3fff;
+      const height = readU16LE(bytes, data + 8) & 0x3fff;
       if (
         size <= 10 ||
         bytes[data + 3] !== 0x9d ||
         bytes[data + 4] !== 1 ||
         bytes[data + 5] !== 0x2a ||
-        !validImageDimensions(
-          readU16LE(bytes, data + 6) & 0x3fff,
-          readU16LE(bytes, data + 8) & 0x3fff,
-        )
+        !validImageDimensions(width, height)
       )
-        return false;
-      found = true;
+        return null;
+      frameDimensions = { width, height };
     } else if (tag === 'VP8L') {
-      if (size <= 5 || bytes[data] !== 0x2f) return false;
+      if (size <= 5 || bytes[data] !== 0x2f) return null;
       const bits = readU32LE(bytes, data + 1);
-      if (!validImageDimensions((bits & 0x3fff) + 1, ((bits >>> 14) & 0x3fff) + 1)) return false;
-      found = true;
+      const width = (bits & 0x3fff) + 1;
+      const height = ((bits >>> 14) & 0x3fff) + 1;
+      if (!validImageDimensions(width, height)) return null;
+      frameDimensions = { width, height };
     } else if (tag === 'VP8X' || tag === 'ANMF') {
       const frame = tag === 'ANMF';
-      if (!allowAnimation || (frame ? size <= 16 : size !== 10)) return false;
+      if (!allowAnimation || (frame ? size <= 16 : size !== 10)) return null;
       const offset = data + (frame ? 6 : 4);
       const dimension = (i: number) => 1 + (readU32LE(bytes, i) & 0xffffff);
-      if (!validImageDimensions(dimension(offset), dimension(offset + 3))) return false;
+      const width = dimension(offset);
+      const height = dimension(offset + 3);
+      if (!validImageDimensions(width, height)) return null;
       if (frame) {
-        if (!webpFrame(bytes, data + 16, data + size, false)) return false;
-        found = true;
+        if (!webpFrame(bytes, data + 16, data + size, false)) return null;
+        frameDimensions = { width, height };
+      } else {
+        canvas = { width, height };
       }
     }
   }
-  return found;
+  return frameDimensions ? (canvas ?? frameDimensions) : null;
 }
 
-function isValidWebp(bytes: Uint8Array): boolean {
+function readWebpDimensions(bytes: Uint8Array): { width: number; height: number } | null {
   if (
     bytes.length < 26 ||
     String.fromCharCode(...bytes.subarray(0, 4)) !== 'RIFF' ||
     String.fromCharCode(...bytes.subarray(8, 12)) !== 'WEBP'
   )
-    return false;
+    return null;
   const end = readU32LE(bytes, 4) + 8;
-  return end === bytes.length && webpFrame(bytes, 12, end, true);
+  return end === bytes.length ? webpFrame(bytes, 12, end, true) : null;
+}
+
+export interface SafeImageInfo {
+  mime: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
+  width: number;
+  height: number;
+}
+
+/**
+ * Verify real image container structure, dimensions, and pixel budget (<=8192x8192, <=32MP).
+ * Allows only structurally valid PNG, JPEG, GIF, or WebP; rejects fragments, SVG, and HTML.
+ */
+export function inspectSafeImage(bytes: Uint8Array): SafeImageInfo | null {
+  const png = readPngDimensions(bytes);
+  if (png) return { mime: 'image/png', ...png };
+  const jpeg = readJpegDimensions(bytes);
+  if (jpeg) return { mime: 'image/jpeg', ...jpeg };
+  const gif = readGifDimensions(bytes);
+  if (gif) return { mime: 'image/gif', ...gif };
+  const webp = readWebpDimensions(bytes);
+  if (webp) return { mime: 'image/webp', ...webp };
+  return null;
 }
 
 /**
@@ -388,9 +418,5 @@ function isValidWebp(bytes: Uint8Array): boolean {
 export function sniffSafeImageMimeType(
   bytes: Uint8Array,
 ): 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp' | null {
-  if (isValidPng(bytes)) return 'image/png';
-  if (isValidJpeg(bytes)) return 'image/jpeg';
-  if (isValidGif(bytes)) return 'image/gif';
-  if (isValidWebp(bytes)) return 'image/webp';
-  return null;
+  return inspectSafeImage(bytes)?.mime ?? null;
 }

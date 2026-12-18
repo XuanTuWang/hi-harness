@@ -25,6 +25,7 @@ export {
   pluginPackageSpec,
 } from './plugin.js';
 export * from './pet.js';
+export * from './theme.js';
 export type * from './conversation.js';
 export * from './conversation-artifact.js';
 export type * from './identity.js';

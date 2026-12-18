@@ -292,7 +292,12 @@ export interface ConversationService {
   changes(context: RequestContext, cursor: string, limit?: number): Promise<ConversationChanges>;
   getRun(context: RequestContext, runId: string): Promise<TurnView>;
   cancelTurn(context: RequestContext, conversationId: string, turnId: string): Promise<TurnView>;
-  reconcileTurn(context: RequestContext, conversationId: string, turnId: string): Promise<TurnView>;
+  /** Without a turn ID, reconcile the latest unresolved outcome in this conversation. */
+  reconcileTurn(
+    context: RequestContext,
+    conversationId: string,
+    turnId?: string,
+  ): Promise<TurnView>;
   acceptRunResult(
     context: RequestContext,
     turnId: string,

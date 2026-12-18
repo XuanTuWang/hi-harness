@@ -26,6 +26,7 @@ import {
   HealthController,
   PluginController,
   PetController,
+  ThemeController,
   publicError,
   respond,
   observeHttp,
@@ -295,6 +296,7 @@ async function startListener(
         ConversationController,
         PluginController,
         PetController,
+        ThemeController,
       ];
   @Module({
     controllers: encryptedDirect ? [...controllers, EncryptedDirectController] : controllers,

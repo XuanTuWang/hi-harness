@@ -244,6 +244,14 @@ An example response immediately after startup, using the default prompt prefix:
 
 The counters belong to this plugin instance. A changed counter is fine. For a first edit, add an example field to the response body, rebuild, reopen the service and read the same endpoint. Finding the field verifies that the host loaded your change.
 
+## Create a desktop theme
+
+In **Settings → Appearance**, choose **Design a theme**. Describe the style in the editable Main Chat draft, optionally attach a reference image, then send it. For example, ask for a quiet tea garden with sage green chat bubbles and a darker evening version. You can also ask for a custom HH theme directly in Main Chat. To remix an existing theme, export it and attach a copy.
+
+The built-in `hh-theme-builder` skill prepares a JSON file for colors alone or a ZIP with `theme.json` and local images in `assets/`. Choose **Import** in Appearance to apply the file. Use a new theme ID for a remix. To switch back, select your previous theme.
+
+In Main Chat, ask to import the generated file and apply it, install only, list themes or switch to an installed theme. Name a custom theme to remove it, or say “delete this theme” to remove the current custom theme and restore the default. Built-in themes cannot be removed. The local runtime saves the selection even when the desktop is closed. Colors, wallpapers and decoration settings are saved separately for each local account and theme. Removing a custom theme clears its settings and keeps the original import file.
+
 ## Add a forward-facing pose to a Pet
 
 Set the optional `pet.lookForward` to a zero-based index in the main atlas or to the path of a standalone PNG or GIF such as `assets/forward.gif`. Include a standalone image in the package with the same canvas size as the Pet. The desktop displays this pose while the pointer is over the center. When the field is omitted in either schema version, the desktop plays the current action.

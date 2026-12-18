@@ -148,6 +148,7 @@ export type SyncClientMessage =
   | { type: 'auth'; token: string; agentId?: string; cursor?: string; mode?: 'invalidate' }
   | { type: 'ping' };
 export type SyncServerMessage =
+  | import('./theme.js').ThemeCatalogEvent
   | { type: 'ready'; protocolVersion: 1; accountId: string; agentId: string }
   | { type: 'snapshot'; snapshot: ConversationSnapshot }
   | { type: 'change'; change: ConversationChange }

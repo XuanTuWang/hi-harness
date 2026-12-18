@@ -28,6 +28,7 @@ import type {
 } from './api.js';
 import type { ChannelPluginFactory } from './channel-deployment.js';
 import type { PluginRegistry } from './registry.js';
+import { installedThemeSchema, prepareInstalledThemes, type InstalledThemes } from './themes.js';
 import { prepareInstalledPets, type PetCatalogPort } from './pets.js';
 
 const id = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
@@ -172,6 +173,7 @@ const schema = z.strictObject({
             })
             .optional(),
         }),
+        installedThemeSchema,
         z.strictObject({
           manifest: z.looseObject({
             id,
@@ -196,6 +198,7 @@ export interface InstalledPlugins {
   channels(): ChannelPluginFactory[];
   desktopDecisions(): readonly DesktopDecisionContribution[];
   decision(id: string): Promise<DecisionProviderPlugin>;
+  themes?(registry: PluginRegistry): InstalledThemes;
   pets(registry: PluginRegistry): PetCatalogPort;
 }
 
@@ -289,9 +292,15 @@ export async function loadInstalledPlugins(
   const all = parsed.data.plugins;
   if (new Set(all.map((entry) => entry.manifest.id)).size !== all.length)
     throw new Error('Duplicate installed plugin ID');
+  const themes = prepareInstalledThemes(
+    all.flatMap((entry) =>
+      entry.manifest.kind === 'theme' ? [installedThemeSchema.parse(entry)] : [],
+    ),
+    dirname(filename),
+  );
   const pets = loadPets
     ? await prepareInstalledPets(
-        all.filter((entry) => !('module' in entry)),
+        all.filter((entry) => entry.manifest.kind === 'pet'),
         dirname(filename),
         parsed.data.desktop?.defaultPetId,
       )
@@ -418,12 +427,14 @@ export async function loadInstalledPlugins(
   return {
     register(registry) {
       pets?.register(registry);
+      themes.register(registry);
       for (const entry of entries)
         registry.register({
           manifest: entry.manifest,
           installation: () => ({ ...statuses.get(entry.manifest.id)! }),
         });
     },
+    themes: themes.port,
     pets: (registry) => {
       if (!pets) throw new Error('Installed plugin catalog loaded without pets');
       return pets.port(registry);

@@ -1,0 +1,17 @@
+{
+  "name": "@hi-harness/theme-alpine",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./theme.json",
+    "./manifest": "./theme.json"
+  },
+  "files": [
+    "theme.json",
+    "assets"
+  ],
+  "hhPlugin": {
+    "kind": "theme"
+  }
+}

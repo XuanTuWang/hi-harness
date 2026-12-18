@@ -1,0 +1,65 @@
+{
+  "kind": "theme",
+  "recommendations": {
+    "pet": "Homie"
+  },
+  "id": "alpine",
+  "name": "松间雾",
+  "localization": {
+    "defaultLocale": "zh-CN",
+    "translations": {
+      "en": {
+        "name": "Pine Mist"
+      }
+    }
+  },
+  "version": "1.0.0",
+  "contractVersion": 1,
+  "preview": "assets/preview.webp",
+  "shape": {
+    "messageRadius": 22,
+    "controlRadius": 14
+  },
+  "light": {
+    "colors": {
+      "accent": "#29615c",
+      "background": "#f4f3e9",
+      "foreground": "#193a37",
+      "sidebar": "#e0eae0",
+      "userBubble": "#cee7db",
+      "assistantBubble": "#fffdf5f5"
+    },
+    "backgrounds": {
+      "chat": {
+        "image": "assets/light.webp",
+        "opacity": 0.94
+      },
+      "sidebar": {
+        "image": "assets/light.webp",
+        "position": "left",
+        "opacity": 0.11
+      }
+    }
+  },
+  "dark": {
+    "colors": {
+      "accent": "#92d6cf",
+      "background": "#0a1d2b",
+      "foreground": "#ebf7f6",
+      "sidebar": "#102737",
+      "userBubble": "#214856",
+      "assistantBubble": "#0e2536f5"
+    },
+    "backgrounds": {
+      "chat": {
+        "image": "assets/dark.webp",
+        "opacity": 0.97
+      },
+      "sidebar": {
+        "image": "assets/dark.webp",
+        "position": "left",
+        "opacity": 0.16
+      }
+    }
+  }
+}

@@ -310,3 +310,121 @@ test('one inferred preference is searchable without promotion, support updates i
   assert.deepEqual(await recall(), []);
   assert.equal((await service.search(context, { limit: 10 })).total, 0);
 });
+
+test('resident USER.md memories are reported and excluded when deduplicating conversation recall, while non-resident entries remain recallable', async (t) => {
+  const dataRoot = await mkdtemp(join(tmpdir(), 'hh-user-md-dedup-'));
+  const storage = await openMemorySqlite({ dataRoot });
+  const memoryStore = await createMemoryService({
+    storage: storage.memory,
+    config: parseMemoryConfiguration({}, dataRoot, {}),
+  });
+  t.after(async () => {
+    await memoryStore.close();
+    await storage.close();
+    await rm(dataRoot, { recursive: true, force: true });
+  });
+  const projection = createMemoryGenerationProjection(storage, memoryStore);
+  const userFile = join(dataRoot, 'USER.md');
+  const model = {
+    model: 'fixture',
+    contextWindow: 128_000,
+    async generate(_ctx, request) {
+      const first = request.sessions[0];
+      return {
+        output: [
+          {
+            type: 'add',
+            memory_type: 'user',
+            title: '汇报风格',
+            description: '写汇报时重点前置，短句干脆',
+            content: '用户要求写汇报时重点放前面，使用短句，读起来干脆。',
+            confidence: 0.9,
+            check_scope: null,
+            edit_target: null,
+            global: true,
+            target: [],
+            occur_date: null,
+            valid_to: null,
+            update_time: '2025-11-09 16:30:00',
+            evidence: [{ sourceId: first.sourceId, quote: first.text }],
+          },
+          {
+            type: 'add',
+            memory_type: 'observation',
+            title: '灰度观察',
+            description: '灰度集群写汇报样本正常',
+            content: '灰度集群写汇报脚本的压测样本延迟正常。',
+            confidence: 0.85,
+            check_scope: null,
+            edit_target: null,
+            global: false,
+            target: [],
+            occur_date: null,
+            valid_to: null,
+            update_time: '2025-11-09 16:30:00',
+            evidence: [{ sourceId: first.sourceId, quote: first.text }],
+          },
+        ],
+      };
+    },
+  };
+  const service = createGenerationService(storage, model, {
+    userFile,
+    recallProjection: projection,
+  });
+  await service.generate(context, {
+    environment: { now: timestamp, timezone: 'UTC', user: '', goals: [] },
+    events: [],
+    sessions: [
+      {
+        conversationId: 'main',
+        messages: [
+          {
+            sourceId: 'msg-style',
+            conversationId: 'main',
+            sourceTime: timestamp,
+            receivedAt: timestamp,
+            timezone: 'UTC',
+            role: 'user',
+            origin: 'session',
+            preferenceEligible: true,
+            text: '给我写汇报时，重点放前面，句子短一点，读起来要干脆。',
+          },
+        ],
+      },
+    ],
+  });
+  await projection.flush(context);
+
+  const resident = await projection.residentMemorySnapshot(context);
+  assert.equal(resident?.ids.length, 1);
+  assert.ok(resident.ids[0].startsWith('generated:'));
+  assert.ok(resident.managedBlock.startsWith('<!-- hh-memory:start -->'));
+  assert.ok(resident.managedBlock.endsWith('<!-- hh-memory:end -->'));
+
+  const recalled = await memoryStore.recall(context, {
+    query: '写汇报',
+    mode: 'keyword',
+    rerank: false,
+    topK: 5,
+  });
+  assert.equal(recalled.items.length, 2);
+
+  // Explicit search / default filter still exposes resident USER.md memories.
+  const allVisible = await projection.filterForConversation(context, recalled.items, {
+    conversationId: 'main',
+    goalId: null,
+  });
+  assert.equal(allVisible.length, 2);
+
+  // Conversation automatic recall deduplicates resident USER.md memories while keeping non-resident ones.
+  const deduped = await projection.filterForConversation(
+    context,
+    recalled.items,
+    { conversationId: 'main', goalId: null },
+    { excludeResidentUserProfile: true },
+  );
+  assert.equal(deduped.length, 1);
+  assert.notEqual(deduped[0].memoryId, resident[0]);
+  assert.match(deduped[0].content, /灰度集群/);
+});

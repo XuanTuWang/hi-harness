@@ -1,6 +1,7 @@
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { Input } from '@heroui/react/input';
 import { OllamaDecisionFields } from '../settings/decisions/ollama-decision-fields.js';
+import { DecisionKeyHeading } from '../settings/decisions/decision-key-heading.js';
 import { hasSetup } from '../../app/desktop-presentation.js';
 import { desktopLanguage, t } from '../../i18n/locale.js';
 import { LoadingLabel } from '../../ui/loading.js';
@@ -276,12 +277,16 @@ export function OnboardingDecisionSettings({
                   value={draft.endpoint}
                   required
                   disabled={busy}
-                  onChange={(e) => update({ endpoint: e.target.value })}
+                  onChange={(e) => {
+                    update({ endpoint: e.target.value });
+                    setKey('');
+                    setEditingKey(false);
+                  }}
                 />
               </label>
               {needsKey && (
                 <label>
-                  {t('settings.decisionSettings.apiKey')}
+                  <DecisionKeyHeading provider={draft.provider} />
                   <Input
                     variant="secondary"
                     type="password"

@@ -108,7 +108,6 @@ export function useResizableColumn<T extends HTMLElement>({
       aria-valuemin={minimum}
       aria-valuemax={maximum}
       aria-valuenow={width}
-      data-ui-tooltip={t('desktop.sessions.resizeHint')}
       onMouseEnter={() => {
         hover.current = true;
         onInteractingChange?.(true);

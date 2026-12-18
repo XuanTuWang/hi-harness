@@ -969,13 +969,15 @@ await driver.describe?() → HarnessInfo</code></pre>
   → Promise&lt;{ session: HistoryItem; messages: Message[]; nextCursor?: string }&gt;</code></pre>
             <p data-lang="zh">
               Message 包含 id、role=user|assistant、text，以及可选 createdAt /
-              nativeRunId。不要把私有推理或工具执行状态伪装为公开消息。读取不
+              nativeRunId。每页消息按时间从早到晚排列，nextCursor
+              指向更早的消息。不要把私有推理或工具执行状态伪装为公开消息。读取不
               create/resume、不启动模型。
             </p>
             <p data-lang="en">
               Message contains id, role=user|assistant, text and optional createdAt / nativeRunId.
-              Do not present private reasoning or tool state as public messages. Reads must not
-              create/resume or start a model.
+              Return messages in chronological order within each page. Use nextCursor for older
+              messages. Do not present private reasoning or tool state as public messages. Reads
+              must not create/resume or start a model.
             </p>
           </div>
           <div class="method">

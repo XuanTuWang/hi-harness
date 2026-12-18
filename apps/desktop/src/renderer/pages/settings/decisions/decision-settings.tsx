@@ -7,6 +7,7 @@ import { windowsHost } from '../../../host/desktop-bridge.js';
 import { hasChatGptLogin } from '../../../host/account-client.js';
 import { SetupModelStatus } from '../../onboarding/setup-model-card.js';
 import { OllamaDecisionFields } from './ollama-decision-fields.js';
+import { DecisionKeyHeading } from './decision-key-heading.js';
 import { hasSetup } from '../../../app/desktop-presentation.js';
 import { desktopLanguage, t } from '../../../i18n/locale.js';
 import { LoadingLabel } from '../../../ui/loading.js';
@@ -400,19 +401,7 @@ function DecisionSettingsEditor({
         <>
           {needsKey && (
             <label className="settings-form-field">
-              <span className="settings-key-heading">
-                {t('settings.decisionSettings.apiKey')}{' '}
-                {draft.provider === 'openai-decisions' && (
-                  <a
-                    className="settings-key-link"
-                    href="https://platform.openai.com/api-keys"
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    {t('setup.openAiKeyLink')}
-                  </a>
-                )}
-              </span>
+              <DecisionKeyHeading provider={draft.provider} />
               <Input
                 variant="secondary"
                 type="password"

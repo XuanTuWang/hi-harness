@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { themeResources } from '../../packages/contracts/dist/index.js';
 import { distributionRoot } from '../../scripts/dev/distribution.mjs';
 
 test('the built catalog matches the selected plugin packages', async () => {
@@ -18,8 +19,17 @@ test('the built catalog matches the selected plugin packages', async () => {
       const name = entry.module.match(/^\.\.\/node_modules\/(@[^/]+\/[^/]+)\//)?.[1];
       assert.ok(modules.has(name), entry.module);
     } else {
-      assert.equal(entry.manifest.kind, 'pet');
-      assert.ok(entry.files.length);
+      const pkg = configured.packages.find((p) => entry.assets === '../node_modules/' + p.module);
+      assert.equal(pkg?.kind, entry.manifest.kind);
+      if (entry.manifest.kind === 'theme') {
+        assert.deepEqual(
+          new Set(entry.files.map((file) => file.path)),
+          themeResources(entry.manifest),
+        );
+      } else {
+        assert.equal(entry.manifest.kind, 'pet');
+        assert.ok(entry.files.length);
+      }
     }
   }
 });

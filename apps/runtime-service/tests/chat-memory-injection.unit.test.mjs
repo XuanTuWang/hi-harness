@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DecisionProviderError } from '@hi-harness/contracts';
 import { compileMemoryInjection } from '../dist/bootstrap/memory/memory-context.js';
+import { transformConversationPrompt } from '../dist/bootstrap/conversations/conversation-prompts.js';
 import * as recallDecision from '../dist/bootstrap/memory/memory-recall-decision.js';
 const context = {
   scope: { tenantId: 'test', accountId: 'a', agentId: 'a' },
@@ -617,4 +618,94 @@ test('assessor skips already-windowed candidates when all candidates fit within 
     parse(turn3.text).items.map((item) => item.content),
     ['Memory two'],
   );
+});
+
+test('compileMemoryInjection excludes USER.md resident memory IDs before assessment and TopK slicing', async () => {
+  const seen = [];
+  const assessor = {
+    async assess(_ctx, { candidates }) {
+      seen.push(candidates.map((c) => c.snippets[0].content));
+      return candidates.map(({ id }) => ({ id, relevant: true }));
+    },
+  };
+  const items = [
+    { memoryId: 'generated:pref-1', content: 'Resident USER.md preference' },
+    { memoryId: 'generated:fact-1', content: 'Fact 1' },
+    { memoryId: 'generated:fact-2', content: 'Fact 2' },
+    { memoryId: 'generated:fact-3', content: 'Fact 3' },
+    { memoryId: 'generated:fact-4', content: 'Fact 4' },
+    { memoryId: 'generated:fact-5', content: 'Fact 5' },
+  ];
+  const result = await compileMemoryInjection(context, {
+    query: 'q',
+    recalls: [recall(items)],
+    excludeMemoryIds: new Set(['generated:pref-1']),
+    assessor,
+  });
+  assert.deepEqual(seen, [['Fact 1', 'Fact 2', 'Fact 3', 'Fact 4', 'Fact 5']]);
+  assert.deepEqual(
+    parse(result.text).items.map((item) => item.content),
+    ['Fact 1', 'Fact 2', 'Fact 3', 'Fact 4', 'Fact 5'],
+  );
+});
+
+test('transformConversationPrompt deduplicates resident USER.md IDs only when USER.md managed block is present', async () => {
+  const plugins = {
+    async transformPrompt(_ctx, req) {
+      return { text: req.text, applied: [], memoryRecalls: [] };
+    },
+  };
+  const input = {
+    conversation: { conversationId: 'c1', purpose: 'main', goalId: null },
+    messages: [],
+    trigger: {
+      messageId: 'm1',
+      seq: 1,
+      role: 'user',
+      text: '周会上汇报一下进度',
+      createdAt: '2026-12-17T10:00:00Z',
+    },
+  };
+  const basePack = {
+    scope: context.scope,
+    owner: 'main',
+    promptRef: { id: 'conversation.main', version: '1.0.0' },
+    instruction: 'base instruction',
+    continuation: 'base continuation',
+    sourceRefs: ['m1'],
+  };
+  const local = recall([
+    { memoryId: 'generated:pref-1', content: '写汇报重点放前面，短句干脆', confidence: 0.95 },
+    { memoryId: 'generated:fact-1', content: '构建缓存改造基线待核实', confidence: 0.9 },
+  ]);
+
+  const begin = '<!-- hh-memory:start -->';
+  const end = '<!-- hh-memory:end -->';
+  const managedBlock = [begin, '## 沟通与工作偏好', '- **汇报风格**：重点前置', end].join('\n');
+  const residentMemory = { ids: ['generated:pref-1'], managedBlock };
+  const variants = [
+    ['intact', '手工说明\n' + managedBlock, ['fact-1']],
+    ['missing', '（未填写）', ['pref-1', 'fact-1']],
+    ['edited', [begin, '替换了原条目', end].join('\n'), ['pref-1', 'fact-1']],
+    [
+      'truncated',
+      (begin + '\n' + '甲'.repeat(8000) + '\n' + managedBlock).slice(0, 8000),
+      ['pref-1', 'fact-1'],
+    ],
+  ];
+
+  for (const [name, profile, expected] of variants) {
+    const pack = await transformConversationPrompt(
+      plugins,
+      context,
+      input,
+      { ...basePack, contextSnapshot: { 'USER.md': profile } },
+      { local, residentMemory },
+    );
+    assert.deepEqual(
+      pack.recalledMemories.map((m) => m.memoryId),
+      expected,
+      name,
+    );
+  }
 });

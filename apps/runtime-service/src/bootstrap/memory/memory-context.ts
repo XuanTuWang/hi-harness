@@ -201,6 +201,8 @@ export async function compileMemoryInjection(
     now?: string;
     context?: string;
     recalls: readonly PromptMemoryRecall[];
+    /** Memory IDs already resident in USER.md for this turn; excluded before assessment and TopK. */
+    excludeMemoryIds?: ReadonlySet<string>;
     previous?: readonly string[] | MemoryContextWindow;
     windowTurns?: number;
     windowMs?: number;
@@ -237,6 +239,7 @@ export async function compileMemoryInjection(
     partial,
     reason,
   }));
+  const excludedIds = input.excludeMemoryIds;
   const candidates: Candidate[] = input.recalls
     .flatMap((recall) =>
       recall.items.map((item) => ({
@@ -255,7 +258,7 @@ export async function compileMemoryInjection(
         hash: fingerprint(item.content),
       })),
     )
-    .filter((item) => item.content.trim());
+    .filter((item) => item.content.trim() && !(item.memoryId && excludedIds?.has(item.memoryId)));
   // Prefer the strongest already reported signal when two stores return the same full text.
   candidates.sort((a, b) => (b.confidence ?? -1) - (a.confidence ?? -1));
   const unique = new Map<string, Candidate>();

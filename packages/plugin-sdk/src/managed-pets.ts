@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { crc32 } from 'node:zlib';
+import { readAssetArchive, assetDirectory, createArchiveCache } from './asset-packages.js';
 import { unzipSync, zipSync } from 'fflate';
 import {
   listDirectories,
@@ -14,7 +14,6 @@ import {
   ApplicationError,
   petManifestSchema,
   petZipMaxBytes,
-  petAssetsMaxBytes,
   petGrids,
   type PetCatalogItem,
   type PetPluginManifest,
@@ -34,67 +33,15 @@ function invalid(): never {
 }
 function unpack(archive: Uint8Array) {
   try {
-    if (!archive.length || archive.length > petZipMaxBytes) invalid();
-    const bytes = Buffer.from(archive.buffer, archive.byteOffset, archive.byteLength);
-    // The exchange format has a manifest and its declared images, no ZIP64, links, or directories.
-    let end = bytes.length - 22;
-    while (end >= Math.max(0, bytes.length - 65557) && bytes.readUInt32LE(end) !== 0x06054b50)
-      end--;
-    if (
-      end < 0 ||
-      end + 22 + bytes.readUInt16LE(end + 20) !== bytes.length ||
-      bytes.readUInt16LE(end + 4) !== 0 ||
-      bytes.readUInt16LE(end + 6) !== 0 ||
-      bytes.readUInt16LE(end + 8) !== bytes.readUInt16LE(end + 10) ||
-      bytes.readUInt16LE(end + 10) < 2 ||
-      bytes.readUInt16LE(end + 10) > 34
-    )
-      invalid();
-    const count = bytes.readUInt16LE(end + 10);
-    let imageBytes = 0;
-    let offset = bytes.readUInt32LE(end + 16);
-    if (offset + bytes.readUInt32LE(end + 12) !== end) invalid();
-    const checks = new Map<string, number>();
-    for (let i = 0; i < count; i++) {
-      if (offset + 46 > end || bytes.readUInt32LE(offset) !== 0x02014b50) invalid();
-      const length = bytes.readUInt16LE(offset + 28);
-      const name = bytes.toString('utf8', offset + 46, offset + 46 + length);
-      const mode = bytes.readUInt32LE(offset + 38) >>> 16;
-      if ((mode & 0xf000) !== 0 && (mode & 0xf000) !== 0x8000) invalid();
-      if (
-        checks.has(name) ||
-        bytes.readUInt16LE(offset + 8) & 1 ||
-        bytes.readUInt16LE(offset + 34) !== 0
-      )
-        invalid();
-      if (name !== 'pet.json' && !/^assets\/[a-zA-Z0-9_-]+\.(?:png|svg|gif)$/.test(name)) invalid();
-      const max = name === 'pet.json' ? 64 * 1024 : petAssetsMaxBytes;
-      if (name !== 'pet.json') imageBytes += bytes.readUInt32LE(offset + 24);
-      if (imageBytes > petAssetsMaxBytes || bytes.readUInt32LE(offset + 24) > max) invalid();
-      checks.set(name, bytes.readUInt32LE(offset + 16));
-      offset += 46 + length + bytes.readUInt16LE(offset + 30) + bytes.readUInt16LE(offset + 32);
-    }
-    if (offset !== end || !checks.has('pet.json')) invalid();
-    const files = unzipSync(bytes, {
-      filter: (file) => {
-        if (
-          !checks.has(file.name) ||
-          file.originalSize > (file.name === 'pet.json' ? 65536 : petAssetsMaxBytes)
-        )
-          invalid();
-        return true;
-      },
-    });
-    for (const [name, checksum] of checks)
-      if (!files[name] || crc32(files[name]!) !== checksum) invalid();
+    const files = readAssetArchive(archive, 'pet');
     const manifest = petManifestSchema.parse(
       JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(files['pet.json'])),
     ) as PetPluginManifest;
     const grids = petGrids(manifest.pet);
-    if (count !== grids.length + 1) invalid();
+    if (Object.keys(files).length !== grids.length + 1) invalid();
     const images: Record<string, Uint8Array> = {};
     for (const grid of grids) {
-      if (!checks.has(grid.atlas)) invalid();
+      if (!Object.hasOwn(files, grid.atlas)) invalid();
       const image = files[grid.atlas]!;
       validatePetAtlas(image, { ...manifest.pet, ...grid });
       images[grid.atlas] = image;
@@ -156,31 +103,11 @@ function storedImages(value: StoredPet) {
 }
 /** Imported pets belong to the authenticated account, shared by that account's Agents. */
 export function createManagedPets(builtin: PetCatalogPort, root: string): PetCatalogPort {
-  // Cache only metadata, never ZIP bytes or decoded images.
-  const catalogCache = new Map<string, { revision: string; item: PetCatalogItem | null }>();
-  function remember(path: string, revision: string, item: PetCatalogItem | null) {
-    if (!catalogCache.has(path) && catalogCache.size >= 64)
-      catalogCache.delete(catalogCache.keys().next().value!);
-    catalogCache.set(path, { revision, item });
-    return item;
-  }
+  const { catalogCache, archiveItem, remember } = createArchiveCache((bytes) =>
+    item(unpack(bytes)),
+  );
   type Archive = NonNullable<Awaited<ReturnType<typeof readPrivateBytesFile>>>;
-  function archiveItem(path: string, archive: Archive) {
-    const cached = catalogCache.get(path);
-    if (cached?.revision === archive.revision) return cached.item;
-    return remember(
-      path,
-      archive.revision,
-      archive.bytes.length ? item(unpack(archive.bytes)) : null,
-    );
-  }
-  function directory(context?: RequestContext) {
-    if (!context) throw new ApplicationError('unauthenticated', 'Account required');
-    const key = createHash('sha256')
-      .update(JSON.stringify([context.scope.tenantId, context.scope.accountId]))
-      .digest('hex');
-    return join(root, key);
-  }
+  const directory = (context?: RequestContext) => assetDirectory(root, context);
   function archivePath(context: RequestContext, id: string) {
     if (!idPattern.test(id)) invalid();
     return join(directory(context), id, 'pet.zip');

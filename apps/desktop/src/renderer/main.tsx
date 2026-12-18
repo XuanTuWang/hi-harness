@@ -16,6 +16,7 @@ import { DesktopToastLayer } from './ui/result-toast.js';
 import { UiTooltipLayer } from './ui/ui-tooltip-layer.js';
 import 'katex/dist/katex.min.css';
 import './app/styles.css';
+import './app/themes/themes.css';
 import './pages/pets/pets.css';
 import './app/ui-refinement.css';
 import './ui/native-controls.css';

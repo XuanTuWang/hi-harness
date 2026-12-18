@@ -58,7 +58,7 @@ export function createAttentionReader(conversations: ConversationService, direct
   }
   return (context: RequestContext) => {
     const key = dataScopeKey(context.scope);
-    const path = join(directory, createHash('sha256').update(key).digest('hex') + '.v1.json');
+    const path = join(directory, createHash('sha256').update(key).digest('hex') + '.v2.json');
     const read = () => refresh(context, path);
     const result = (pending.get(key) ?? Promise.resolve()).then(read, read);
     pending.set(key, result);

@@ -34,6 +34,7 @@
     "@hi-harness/observability": "workspace:*",
     "@hi-harness/storage": "workspace:*",
     "@hi-harness/model-usage": "workspace:*",
+    "@hi-harness/prompts": "workspace:*",
     "zod": "4.1.12",
     "@hi-harness/fs": "workspace:*",
     "fflate": "0.8.2",

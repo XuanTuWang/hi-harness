@@ -363,3 +363,38 @@ test('accepted steer during a run that later fails does not commit memory to the
   const nextTurn = await f.runTurn(f.conversation.conversationId, 'AFTER_FAILED_STEERED_RUN');
   assert.match(nextTurn, /MEMORY_CONTEXT_EVIDENCE/);
 });
+
+for (const purpose of ['main', 'goal']) {
+  for (const state of ['failed', 'cancelled']) {
+    test(purpose + ' restores the full baseline after an initial ' + state + ' turn', async (t) => {
+      const f = await fixture(t, {
+        terminalStates: ['succeeded', state, 'succeeded', 'succeeded'],
+      });
+      const id = (purpose === 'goal' ? f.conversation : f.main).conversationId;
+      await f.runTurn(id, 'Remember metric 7312');
+      await f.restart();
+      await f.runTurn(id, 'Interrupted first attempt', state);
+      const restored = await f.runTurn(id, 'Try again');
+      assert.match(restored, /Remember metric 7312/);
+      assert.match(restored, /Account identifier: fixture/);
+      if (purpose === 'goal') assert.match(restored, /整理有证据的交付结果/);
+      const next = await f.runTurn(id, 'Continue');
+      assert.doesNotMatch(next, /Remember metric 7312/);
+    });
+
+    test(
+      purpose + ' continues without re-injecting history after a mid-session ' + state + ' turn',
+      async (t) => {
+        const f = await fixture(t, {
+          terminalStates: ['succeeded', state, 'succeeded'],
+        });
+        const id = (purpose === 'goal' ? f.conversation : f.main).conversationId;
+        await f.runTurn(id, 'Remember metric 7312');
+        await f.runTurn(id, 'Mid-session interrupted turn', state);
+        const resumed = await f.runTurn(id, 'Continue after mid-session failure');
+        assert.doesNotMatch(resumed, /Remember metric 7312/);
+        assert.match(resumed, /Account identifier: fixture/);
+      },
+    );
+  }
+}

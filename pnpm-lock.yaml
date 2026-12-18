@@ -549,6 +549,9 @@ importers:
       '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@hi-harness/decision-gemini':
+        specifier: workspace:*
+        version: link:../../plugins/decisions/gemini
       '@hi-harness/decision-jev':
         specifier: workspace:*
         version: link:../../plugins/decisions/jev
@@ -610,6 +613,12 @@ importers:
       '@hi-harness/pet-hi':
         specifier: workspace:*
         version: link:../../plugins/pets/hi
+      '@hi-harness/theme-alpine':
+        specifier: workspace:*
+        version: link:../../plugins/themes/alpine
+      '@hi-harness/theme-default':
+        specifier: workspace:*
+        version: link:../../plugins/themes/default
 
   packages/channel-host:
     dependencies:
@@ -730,7 +739,11 @@ importers:
         specifier: 22.20.5
         version: 22.20.5
 
-  packages/design-tokens: {}
+  packages/design-tokens:
+    dependencies:
+      '@hi-harness/contracts':
+        specifier: workspace:*
+        version: link:../contracts
 
   packages/diagnostics:
     dependencies:
@@ -1262,6 +1275,9 @@ importers:
       '@hi-harness/observability':
         specifier: workspace:*
         version: link:../observability
+      '@hi-harness/prompts':
+        specifier: workspace:*
+        version: link:../prompts
       '@hi-harness/storage':
         specifier: workspace:*
         version: link:../storage
@@ -1607,6 +1623,18 @@ importers:
         specifier: 22.20.5
         version: 22.20.5
 
+  plugins/decisions/gemini:
+    dependencies:
+      '@hi-harness/contracts':
+        specifier: workspace:*
+        version: link:../../../packages/contracts
+      '@hi-harness/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../../packages/plugin-sdk
+      zod:
+        specifier: 4.1.12
+        version: 4.1.12
+
   plugins/decisions/jev:
     dependencies:
       '@hi-harness/jev-client':
@@ -1790,6 +1818,10 @@ importers:
       '@types/node':
         specifier: 22.20.5
         version: 22.20.5
+
+  plugins/themes/alpine: {}
+
+  plugins/themes/default: {}
 
 packages:
 

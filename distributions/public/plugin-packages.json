@@ -117,6 +117,16 @@
       }
     },
     {
+      "kind": "theme",
+      "module": "@hi-harness/theme-default",
+      "manifestExport": "./manifest"
+    },
+    {
+      "kind": "theme",
+      "module": "@hi-harness/theme-alpine",
+      "manifestExport": "./manifest"
+    },
+    {
       "kind": "pet",
       "module": "@hi-harness/pet-hi",
       "manifestExport": "./manifest"
@@ -138,6 +148,10 @@
     },
     {
       "module": "@hi-harness/decision-openai",
+      "export": "decisionPlugin"
+    },
+    {
+      "module": "@hi-harness/decision-gemini",
       "export": "decisionPlugin"
     },
     {

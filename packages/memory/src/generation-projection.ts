@@ -16,7 +16,21 @@ type GenerationState = {
   superseded: Record<string, string>;
   removed: Record<string, string>;
   promotedIds?: string[];
+  residentIds?: string[];
+  managedText?: string;
+  pending?: unknown;
 };
+
+function residentUserProfileIds(state: GenerationState | undefined): Set<string> {
+  if (!state || state.pending) return new Set();
+  const ids =
+    state.residentIds !== undefined
+      ? state.residentIds
+      : state.managedText
+        ? (state.promotedIds ?? [])
+        : [];
+  return new Set(ids.filter((id) => !state.removed[id] && !state.superseded[id]));
+}
 
 function canRecall(document: MemoryDocument, state: GenerationState | undefined) {
   if (!isMemoryRecallEligible(document)) return false;
@@ -230,6 +244,14 @@ export function createMemoryGenerationProjection(storage: StorageService, store:
   return {
     enqueue,
     flush,
+    async residentMemorySnapshot(context: RequestContext) {
+      return storage.transaction(context, async (tx) => {
+        const state = (await tx.get<GenerationState>('memory-state', 'current'))?.value;
+        if (!state?.managedText) return undefined;
+        const ids = [...residentUserProfileIds(state)].map((id) => generatedMemoryIdPrefix + id);
+        return ids.length ? { ids, managedBlock: state.managedText } : undefined;
+      });
+    },
     async filterForConversation(
       context: RequestContext,
       items: readonly import('@hi-harness/contracts').MemoryRecallItem[],
@@ -237,9 +259,13 @@ export function createMemoryGenerationProjection(storage: StorageService, store:
         import('@hi-harness/contracts').ConversationView,
         'conversationId' | 'goalId'
       >,
+      options?: { excludeResidentUserProfile?: boolean },
     ) {
       return storage.transaction(context, async (tx) => {
         const state = (await tx.get<GenerationState>('memory-state', 'current'))?.value;
+        const resident = options?.excludeResidentUserProfile
+          ? residentUserProfileIds(state)
+          : undefined;
         const visible: (typeof items)[number][] = [];
         for (const item of items) {
           if (!item.memoryId.startsWith(generatedMemoryIdPrefix)) {
@@ -247,6 +273,7 @@ export function createMemoryGenerationProjection(storage: StorageService, store:
             continue;
           }
           const id = item.memoryId.slice(generatedMemoryIdPrefix.length);
+          if (resident?.has(id)) continue;
           const stored = await tx.get<MemoryDocument>('memory-documents', id);
           if (
             !stored ||

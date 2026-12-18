@@ -1,0 +1,31 @@
+{
+  "kind": "theme",
+  "id": "tea-garden",
+  "name": "Tea Garden",
+  "version": "1.0.0",
+  "contractVersion": 1,
+  "light": {
+    "colors": {
+      "background": "#f6f6ee",
+      "foreground": "#20352f",
+      "sidebar": "#e5eee3",
+      "accent": "#276054",
+      "userBubble": "#d7e9da",
+      "assistantBubble": "#ffffff"
+    }
+  },
+  "dark": {
+    "colors": {
+      "background": "#142420",
+      "foreground": "#ebf4e9",
+      "sidebar": "#1b302a",
+      "accent": "#91d6b1",
+      "userBubble": "#274c40",
+      "assistantBubble": "#20352e"
+    }
+  },
+  "shape": {
+    "messageRadius": 18,
+    "controlRadius": 10
+  }
+}

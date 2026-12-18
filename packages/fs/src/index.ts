@@ -32,7 +32,9 @@ export {
   readWorkspaceBytes,
   readWorkspaceFileWithMeta,
   toAuthorizedRelativePath,
+  inspectSafeImage,
   sniffSafeImageMimeType,
+  type SafeImageInfo,
   WorkspaceReadError,
 } from './workspace-read.js';
 export { readLogWindow, streamLogWindow } from './log-window.js';

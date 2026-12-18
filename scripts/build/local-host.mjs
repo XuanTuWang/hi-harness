@@ -31,6 +31,6 @@ export async function installLocalHost(product) {
   );
   return [
     manifest.name,
-    ...packages.filter((item) => item.kind === 'pet').map((item) => item.module),
+    ...packages.filter((item) => ['pet', 'theme'].includes(item.kind)).map((item) => item.module),
   ];
 }

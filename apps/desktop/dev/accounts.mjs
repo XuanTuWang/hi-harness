@@ -291,7 +291,8 @@ export function desktopAccounts(
         !path.startsWith('/hh-api/') &&
         !path.startsWith('/hh-plugins/') &&
         !path.startsWith('/hh-pets/') &&
-        !path.startsWith('/hh-pet-archive/')
+        !path.startsWith('/hh-pet-archive/') &&
+        !path.startsWith('/hh-theme-archive/')
       )
         return next();
       const send = (status, value) => {
@@ -496,13 +497,22 @@ export function desktopAccounts(
           send(200, value);
           return;
         }
-        if (path.startsWith('/hh-pet-archive/')) {
-          const action = path.slice('/hh-pet-archive/'.length);
-          const resolving = installedHost && action === 'resolve';
-          const exporting = /^[a-z][a-z0-9-]{0,63}\/export$/.test(action);
+        const themeArchive = path.startsWith('/hh-theme-archive/');
+        if (themeArchive || path.startsWith('/hh-pet-archive/')) {
+          const action = path.slice(
+            themeArchive ? '/hh-theme-archive/'.length : '/hh-pet-archive/'.length,
+          );
+          const resolving = !themeArchive && installedHost && action === 'resolve';
+          const exporting =
+            /^[a-z][a-z0-9-]{0,63}\/export$/.test(action) ||
+            (themeArchive && /^[a-z][a-z0-9-]{0,63}\/preferences$/.test(action));
           if (
             request.method !== 'POST' ||
-            (action !== 'inspect' && action !== 'import' && !exporting && !resolving)
+            ((themeArchive || action !== 'inspect') &&
+              action !== 'import' &&
+              !(themeArchive && action === 'preferences') &&
+              !exporting &&
+              !resolving)
           )
             throw error('invalid_request');
           const archiveGeneration = generation;
@@ -521,17 +531,22 @@ export function desktopAccounts(
             if (size > maxBytes) throw error('too_large', 413);
             chunks.push(chunk);
           }
-          const digest = request.headers['x-hh-pet-expected-digest'];
+          const digestHeader = themeArchive
+            ? 'x-hh-asset-expected-digest'
+            : 'x-hh-pet-expected-digest';
+          const digest = request.headers[digestHeader];
           if (retired.has(previous) || !active || archiveGeneration !== generation)
             throw error('identity_changed', 409);
-          const route = resolving ? '/v1/pets/resolve' : '/v1/pets/archive/' + action;
+          const route = resolving
+            ? '/v1/pets/resolve'
+            : (themeArchive ? '/v1/themes/archive/' : '/v1/pets/archive/') + action;
           const result = await fetch(new URL(route, connection.url), {
             method: 'POST',
             headers: {
               'content-type': type,
               authorization: 'Bearer ' + identity.token,
               'x-agent-id': identity.agentId,
-              ...(typeof digest === 'string' ? { 'x-hh-pet-expected-digest': digest } : {}),
+              ...(typeof digest === 'string' ? { [digestHeader]: digest } : {}),
             },
             body: Buffer.concat(chunks, size),
             redirect: 'error',
@@ -732,7 +747,7 @@ export function desktopAccounts(
             !modelUsageRoute &&
             !runtimeProfileRoute &&
             !deviceManagementRoute &&
-            !/^\/v1\/(outputs\/(?:settings|review-models)|debug\/traces|pets(?:\?petApiVersion=1|\/[a-z][a-z0-9-]{0,63}\/delete)|diagnostics\/(?:export|upload)|plugins(?:\/catalog|\/ui\?platform=desktop&uiApiVersion=1|\/[a-z][a-z0-9-]{0,63}\/(?:config|enable|disable|ideas\/[a-z][a-z0-9-]{0,63}\/(?:start|status)|http(?:\/[a-zA-Z0-9_-]+)+))?|agents(?:\/[a-zA-Z0-9_-]+\/name)?|me(?:\/reply-style)?|channel-applications(?:\?(?:search|category|cursor)=[^&#\s]{0,8192}(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,2})?|connections(?:\/catalog|\/[a-zA-Z0-9_-]+\/(start|disconnect|revoke|settings|capabilities|ingest-url))?|authorization\/[a-zA-Z0-9_-]+|tasks\/counts|goals-tasks\/version|goal-updates(?:\?cursor=[a-zA-Z0-9_-]+)?|decision-settings(?:\/(providers|test|ollama-models))?|background-budget|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:\/(?:discover-gpt|import-gpt|[a-f0-9-]{36}\/delete))?|model-providers(?:\/[a-z][a-z0-9-]{0,63}\/models)?|computer-use\/apps(?:\/[a-f0-9]{64}\/revoke)?|conversations\/[a-zA-Z0-9_-]+\/artifacts(?:\/[a-f0-9-]{36}\/preview)?|chat\/(?:sidechats)|chat\/history-sources|chat\/history-sessions(?:\/(?:create|resume)|\?profileId=[a-zA-Z0-9_-]{1,100}(?:&(?:cursor|query|limit)=[^&#\s]{0,512}){0,3})|chat\/references(?:\/(list|prepare|[a-f0-9]{64}))?|chat\/memory\/(agent|user)|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|goals(?:\/[a-zA-Z0-9_-]+(?:\/(tasks|progress|conversation|state|rules))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|events\/batches\/[a-zA-Z0-9_-]+|chat\/conversations(?:\/[a-zA-Z0-9_-]+(?:\/(messages|steer|card-response|interrupt|reconcile|runtime|approvals|runs\/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$/.test(
+            !/^\/v1\/(outputs\/(?:settings|review-models)|debug\/traces|themes(?:\/apply|\/[a-z][a-z0-9-]{0,63}\/delete)?|pets(?:\?petApiVersion=1|\/[a-z][a-z0-9-]{0,63}\/delete)|diagnostics\/(?:export|upload)|plugins(?:\/catalog|\/ui\?platform=desktop&uiApiVersion=1|\/[a-z][a-z0-9-]{0,63}\/(?:config|enable|disable|ideas\/[a-z][a-z0-9-]{0,63}\/(?:start|status)|http(?:\/[a-zA-Z0-9_-]+)+))?|agents(?:\/[a-zA-Z0-9_-]+\/name)?|me(?:\/reply-style)?|channel-applications(?:\?(?:search|category|cursor)=[^&#\s]{0,8192}(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,2})?|connections(?:\/catalog|\/[a-zA-Z0-9_-]+\/(start|disconnect|revoke|settings|capabilities|ingest-url))?|authorization\/[a-zA-Z0-9_-]+|tasks\/counts|goals-tasks\/version|goal-updates(?:\?cursor=[a-zA-Z0-9_-]+)?|decision-settings(?:\/(providers|test|ollama-models))?|background-budget|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:\/(?:discover-gpt|import-gpt|[a-f0-9-]{36}\/delete))?|model-providers(?:\/[a-z][a-z0-9-]{0,63}\/models)?|computer-use\/apps(?:\/[a-f0-9]{64}\/revoke)?|conversations\/[a-zA-Z0-9_-]+\/artifacts(?:\/[a-f0-9-]{36}\/preview)?|chat\/(?:sidechats)|chat\/history-sources|chat\/history-sessions(?:\/(?:create|resume)|\?profileId=[a-zA-Z0-9_-]{1,100}(?:&(?:cursor|query|limit)=[^&#\s]{0,512}){0,3})|chat\/references(?:\/(list|prepare|[a-f0-9]{64}))?|chat\/memory\/(agent|user)|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|goals(?:\/[a-zA-Z0-9_-]+(?:\/(tasks|progress|conversation|state|rules))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|events\/batches\/[a-zA-Z0-9_-]+|chat\/conversations(?:\/[a-zA-Z0-9_-]+(?:\/(messages|steer|card-response|interrupt|reconcile|runtime|approvals|runs\/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$/.test(
               target,
             )
           )

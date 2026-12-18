@@ -25,6 +25,7 @@
     "@hi-harness/plugin-hi-harness-chrome": "workspace:*",
     "@hi-harness/plugin-devtools": "workspace:*",
     "@hi-harness/decision-openai": "workspace:*",
+    "@hi-harness/decision-gemini": "workspace:*",
     "@hi-harness/channel-feishu": "workspace:*",
     "@hi-harness/channel-dingtalk": "workspace:*",
     "@hi-harness/channel-composio": "workspace:*",
@@ -50,6 +51,8 @@
     "@hi-harness/pet-blue-cat": "workspace:*",
     "@hi-harness/pet-classic": "workspace:*",
     "@hi-harness/pet-fox-homie": "workspace:*",
+    "@hi-harness/theme-default": "workspace:*",
+    "@hi-harness/theme-alpine": "workspace:*",
     "@hi-harness/pet-hi": "workspace:*",
     "@hi-harness/local-runtime-host": "workspace:*"
   }

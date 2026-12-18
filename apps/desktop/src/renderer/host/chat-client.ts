@@ -14,6 +14,14 @@ import {
 import { nativeSyncTransport } from './native-sync.js';
 import { desktopIdentity } from './account-client.js';
 
+import type { ThemeCatalogEvent } from '@hi-harness/contracts';
+const themeListeners = new Set<(event: ThemeCatalogEvent) => void>();
+export function subscribeThemeChanges(listener: (event: ThemeCatalogEvent) => void) {
+  themeListeners.add(listener);
+  return () => {
+    themeListeners.delete(listener);
+  };
+}
 function openSync(options: SyncOptions) {
   const native = desktopBridge() ?? installedWindowsSync();
   const transport = native
@@ -24,7 +32,29 @@ function openSync(options: SyncOptions) {
           encodeURIComponent(desktopIdentity() ?? ''),
         {},
       );
-  return createSyncConnection(transport, options);
+  return createSyncConnection(transport, {
+    ...options,
+    onEvent(event) {
+      if (event.type === 'theme.catalog') {
+        for (const listener of themeListeners) listener(event);
+        return;
+      }
+      // The chat watcher only projects its own conversation. Reuse this socket for
+      // sidebar changes, including conversations created by a Main Chat tool.
+      if (
+        (event.type === 'ready' && options.cursor) ||
+        (event.type === 'invalidate' && !event.conversationIds)
+      ) {
+        // A new conversation's cursor can be newer than the last sidebar read.
+        window.dispatchEvent(new Event('hh-sidechats-changed'));
+      } else if (event.type === 'invalidate' && event.conversationIds?.length) {
+        window.dispatchEvent(
+          new CustomEvent('hh-sidechats-changed', { detail: event.conversationIds }),
+        );
+      }
+      return options.onEvent(event);
+    },
+  });
 }
 
 // The native bridge has one socket per window. Observe chat's socket when present,
@@ -35,7 +65,9 @@ let recoveryRevision = 0;
 export const runtimeRecoveryRevision = () => recoveryRevision;
 let chatSync: SyncConnection | undefined;
 let idleSync: SyncConnection | undefined;
+let connected = false;
 function observeState(state: SyncState) {
+  connected = state === 'connected';
   if (state === 'connecting') return;
   const reconnecting = state === 'reconnecting';
   if (state !== 'connected' && reconnecting === connectionState.reconnecting) return;
@@ -55,6 +87,7 @@ function syncWhenIdle() {
   }
 }
 export const runtimeConnection = {
+  isConnected: () => connected && Boolean(chatSync || idleSync),
   getSnapshot: () => connectionState,
   subscribe(observer: () => void) {
     observers.add(observer);

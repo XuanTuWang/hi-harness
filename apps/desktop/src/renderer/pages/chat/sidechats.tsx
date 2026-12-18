@@ -19,9 +19,17 @@ import { UiEmptyState } from '../../ui/ui-empty-state.js';
 import { sidechatEmptyCopy } from './sidechat-empty-copy.js';
 import { sidechatDisplayTitle } from './chat-timeline.js';
 import { SidechatCreateMenu } from './sidechat-create-menu.js';
-import { harnessLabels } from '../harnesses/harness-settings.js';
+import {
+  ProjectSwitcherPopover,
+  projectMonogram,
+  projectTone,
+  readProjectMeta,
+  type ProjectListItem,
+} from './project-picker.js';
+import { harnessLabels, runtimeIcons } from '../harnesses/harness-settings.js';
 import { SettingsFormDialog } from '../settings/settings-form-dialog.js';
 import { t } from '../../i18n/locale.js';
+import { runtimeConnection } from '../../host/chat-client.js';
 import {
   createSidechatDraft,
   isSidechatModelRequired,
@@ -49,6 +57,52 @@ type Edit = (
 type DragItem = { kind: 'session' | 'folder'; id: string };
 type SidebarError = { kind: 'load' | 'open' | 'move'; message: string };
 
+type InboxEntry = {
+  status: SidechatSummary['status'];
+  updatedAt: string;
+  seen: boolean;
+  inboxReturnAt?: number;
+};
+
+function updateInbox(
+  previous: ReadonlyMap<string, InboxEntry>,
+  sessions: SidechatSummary[],
+  selectedId: string | undefined,
+  now: number,
+) {
+  const next = new Map<string, InboxEntry>();
+  for (const { conversationId, status, createdAt, updatedAt = createdAt, archived } of sessions) {
+    if (archived) continue;
+    const last = previous.get(conversationId);
+    const returned = last?.status === 'running' && status !== 'running' && status !== undefined;
+    const seen =
+      selectedId === conversationId ||
+      (!returned && last?.seen === true && last.updatedAt === updatedAt && last.status === status);
+    const entry: InboxEntry = { status, updatedAt, seen };
+    if (!seen && status !== 'running') {
+      if (returned) entry.inboxReturnAt = now;
+      else if (last?.inboxReturnAt !== undefined) entry.inboxReturnAt = last.inboxReturnAt;
+    }
+    next.set(conversationId, entry);
+  }
+  return next;
+}
+
+function sidechatRelTime(iso: string) {
+  const minutes = Math.floor((Date.now() - Date.parse(iso)) / 60_000);
+  if (!Number.isFinite(minutes) || minutes < 1) return t('desktop.sidechats.now');
+  if (minutes < 60) return t('desktop.sidechats.minutes', { count: minutes });
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return t('desktop.sidechats.hours', { count: hours });
+  return t('desktop.sidechats.days', { count: Math.floor(hours / 24) });
+}
+
+function harnessLabel(kind: string) {
+  return Object.hasOwn(harnessLabels, kind)
+    ? harnessLabels[kind as keyof typeof harnessLabels]
+    : kind;
+}
+
 function folderAncestors(folders: ReadonlyMap<string, SidechatFolder>, id: string | null) {
   const ancestors: SidechatFolder[] = [];
   for (let folder = folders.get(id ?? ''); folder; folder = folders.get(folder.parentId ?? ''))
@@ -71,8 +125,10 @@ export function Sidechats({
   visible,
   query,
   onQueryChange,
+  onOpenSearch,
   selectedId,
   onOpen,
+  onNewSidechat,
   onArchived,
   onConfigureRuntime,
   children,
@@ -82,8 +138,14 @@ export function Sidechats({
   visible: boolean;
   query: string;
   onQueryChange(value: string): void;
+  onOpenSearch?(): void;
   selectedId?: string | undefined;
   onOpen(chat: ChatSnapshot): void;
+  onNewSidechat?(draft: {
+    projectId: string | null;
+    projectName?: string | undefined;
+    sources: SidechatWorkspace['sources'];
+  }): void;
   onArchived(id: string): void;
   onConfigureRuntime(): void;
   children: ReactNode;
@@ -126,15 +188,103 @@ export function Sidechats({
   }, [visible]);
   const [collapsed, setCollapsed] = useState(new Set<string>());
   const [showArchived, setShowArchived] = useState(false);
+  const [workingOpen, setWorkingOpen] = useState(true);
+  const [settledOpen, setSettledOpen] = useState(true);
+  const [settledLimit, setSettledLimit] = useState(15);
+  const [externalOpen, setExternalOpen] = useState(false);
+  const [inbox, setInbox] = useState(new Map<string, InboxEntry>());
+  const selected = useRef(selectedId);
+
+  function markSeen(id: string) {
+    setInbox((previous) => {
+      const entry = previous.get(id);
+      if (!entry || entry.seen) return previous;
+      const { status, updatedAt } = entry;
+      return new Map(previous).set(id, { status, updatedAt, seen: true });
+    });
+  }
+
+  useEffect(() => {
+    selected.current = selectedId;
+    if (selectedId) markSeen(selectedId);
+  }, [selectedId]);
+
+  const [settledOverrides, setSettledOverrides] = useState<Record<string, boolean>>(() => {
+    try {
+      return JSON.parse(window.localStorage?.getItem('hh.sidechat.settled') ?? '{}') ?? {};
+    } catch (error) {
+      console.warn('Could not load settled side chats', error);
+      return {};
+    }
+  });
+  const [settleToast, setSettleToast] = useState<{
+    id: string;
+    prev: boolean | undefined;
+    title: string;
+  }>();
+
+  function saveSettledOverrides(next: Record<string, boolean>) {
+    setSettledOverrides(next);
+    try {
+      window.localStorage?.setItem('hh.sidechat.settled', JSON.stringify(next));
+    } catch (error) {
+      console.warn('Could not save settled side chats', error);
+    }
+  }
+
+  function settleSession(session: SidechatSummary) {
+    const prev = settledOverrides[session.conversationId];
+    saveSettledOverrides({ ...settledOverrides, [session.conversationId]: true });
+    setSettleToast({
+      id: session.conversationId,
+      prev,
+      title: sidechatDisplayTitle(session.title).slice(0, 18),
+    });
+  }
+
+  function undoSettle() {
+    if (!settleToast) return;
+    const next = { ...settledOverrides };
+    if (settleToast.prev === undefined) delete next[settleToast.id];
+    else next[settleToast.id] = settleToast.prev;
+    saveSettledOverrides(next);
+    setSettleToast(undefined);
+  }
+
+  function isSessionSettled(session: SidechatSummary): boolean {
+    if (
+      session.archived ||
+      session.external ||
+      session.status === 'running' ||
+      session.status === 'attention'
+    )
+      return false;
+    const override = settledOverrides[session.conversationId];
+    if (override !== undefined) return override;
+    if (session.autoSettled) return true;
+    if (inbox.get(session.conversationId)?.inboxReturnAt !== undefined) return false;
+    const ageMs = Date.now() - Date.parse(session.updatedAt ?? session.createdAt);
+    return Number.isFinite(ageMs) && ageMs > 7 * 24 * 3600_000;
+  }
   const [dragged, setDragged] = useState<DragItem>();
   const [dropTarget, setDropTarget] = useState<string | null>();
   const [moving, setMoving] = useState(false);
   const [moveUnconfirmed, setMoveUnconfirmed] = useState(false);
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
+  const [projectPickerOpen, setProjectPickerOpen] = useState(false);
   const dragHover = useRef<{ id: string; timer: ReturnType<typeof setTimeout> } | undefined>(
     undefined,
   );
   const workspaceRequest = useRef<Promise<SidechatWorkspace | undefined> | undefined>(undefined);
+  const snapshotCache = useRef(new Map<string, ChatSnapshot>());
+  const openVersion = useRef(0);
+  const readyCache = useRef<
+    | { key: string; at: number; result: Awaited<ReturnType<typeof readySidechatSources>> }
+    | undefined
+  >(undefined);
   const workspaceRefreshPending = useRef(false);
+  const invalidatedIds = useRef(new Set<string>());
+  const unrelatedIds = useRef(new Set<string>());
   const version = useRef(0);
   const mounted = useRef(true);
 
@@ -155,19 +305,34 @@ export function Sidechats({
     }
     workspaceRefreshPending.current = false;
     const request = ++version.current;
-    setLoading(true);
+    const changedIds = invalidatedIds.current;
+    invalidatedIds.current = new Set();
+    if (!invalidate) setLoading(true);
     const pending = Promise.resolve()
       .then(() => client.sidechats())
       .then(
         (next) => {
           if (request !== version.current || !mounted.current) return undefined;
+          // A sync frame contains IDs for Main Chat and Goals too. Once a fresh
+          // list has ruled one out, ignore its subsequent streaming updates.
+          if (changedIds.size && !next.pendingOrigins) {
+            const other = unrelatedIds.current;
+            for (const session of next.sessions) changedIds.delete(session.conversationId);
+            if (other.size + changedIds.size > 100) other.clear();
+            for (const id of changedIds) other.add(id);
+          }
+          const now = Date.now();
+          const currentId = selected.current;
+          setInbox((previous) => updateInbox(previous, next.sessions, currentId, now));
           setWorkspace(next);
           setMoveUnconfirmed(false);
-          setError(undefined);
+          setError((previous) => (invalidate && previous?.kind === 'open' ? previous : undefined));
           return next;
         },
         () => {
-          if (request === version.current && mounted.current)
+          // Avoid stacking a blocking error toast during transient background sync reconnects
+          // when an existing list is already visible.
+          if (request === version.current && mounted.current && (!invalidate || !workspace))
             setError({ kind: 'load', message: t('desktop.sidechats.loadFailed') });
           return undefined;
         },
@@ -176,8 +341,10 @@ export function Sidechats({
         if (workspaceRequest.current !== pending) return;
         workspaceRequest.current = undefined;
         if (request === version.current && mounted.current) setLoading(false);
-        // A change event may describe data newer than this request's snapshot.
-        if (workspaceRefreshPending.current && mounted.current) void refresh();
+        // A local write may also have invalidated a read carrying a worker's
+        // final update. Reconcile both changes once the older request retires.
+        if ((workspaceRefreshPending.current || request !== version.current) && mounted.current)
+          void refresh(true);
       });
     workspaceRequest.current = pending;
     return pending;
@@ -186,31 +353,96 @@ export function Sidechats({
   useEffect(() => {
     if (!visible) return;
     void refresh();
-    const changed = () => void refresh(true);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const changed = (event: Event) => {
+      const ids = (event as CustomEvent<string[] | undefined>).detail;
+      if (!ids) {
+        clearTimeout(timer);
+        timer = undefined;
+        void refresh(true);
+        return;
+      }
+      for (const id of ids) if (!unrelatedIds.current.has(id)) invalidatedIds.current.add(id);
+      if (!invalidatedIds.current.size || timer) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (invalidatedIds.current.size) void refresh(true);
+      }, 500);
+    };
     window.addEventListener('hh-sidechats-changed', changed);
+    // Only poll when the shared sync socket is unavailable.
+    const fallback = setInterval(() => {
+      if (
+        !runtimeConnection.isConnected() &&
+        document.visibilityState === 'visible' &&
+        !workspaceRequest.current
+      )
+        void refresh(true);
+    }, 3000);
     return () => {
       version.current++;
       workspaceRequest.current = undefined;
       workspaceRefreshPending.current = false;
+      invalidatedIds.current.clear();
+      unrelatedIds.current.clear();
       window.removeEventListener('hh-sidechats-changed', changed);
+      clearTimeout(timer);
+      clearInterval(fallback);
     };
   }, [visible, client]);
 
   async function open(id: string) {
-    setOpening(true);
+    const seq = ++openVersion.current;
     setError(undefined);
+    const cached = snapshotCache.current.get(id);
+    const entry = inbox.get(id);
+    const hasUnseen = Boolean(entry && !entry.seen);
+    if (cached && !hasUnseen) {
+      // T3-style instant switch for already-read chats: show cached snapshot
+      // immediately (0ms), then silently sync in background if messages changed.
+      onOpen(cached);
+      void client
+        .get(id)
+        .then((fresh) => {
+          snapshotCache.current.set(id, fresh);
+          const changed =
+            fresh.messages?.length !== cached.messages?.length ||
+            fresh.runs?.length !== cached.runs?.length ||
+            fresh.profileId !== cached.profileId;
+          if (
+            changed &&
+            mounted.current &&
+            seq === openVersion.current &&
+            selected.current === id
+          ) {
+            onOpen(fresh);
+          }
+        })
+        .catch(() => {});
+      return;
+    }
+    setOpening(true);
     try {
       const chat = await client.get(id);
-      if (mounted.current) onOpen(chat);
+      snapshotCache.current.set(id, chat);
+      if (mounted.current && seq === openVersion.current) {
+        onOpen(chat);
+        markSeen(id);
+      }
     } catch {
-      if (mounted.current) setError({ kind: 'open', message: t('desktop.sidechats.openFailed') });
+      if (mounted.current && seq === openVersion.current) {
+        setError({ kind: 'open', message: t('desktop.sidechats.openFailed') });
+      }
     } finally {
-      if (mounted.current) setOpening(false);
+      if (mounted.current && seq === openVersion.current) setOpening(false);
     }
   }
 
   function created(chat: ChatSnapshot) {
     if (!mounted.current) return;
+    snapshotCache.current.set(chat.conversationId, chat);
+    const assignedProjectId =
+      selectedProjectId && !selectedProjectId.startsWith('repo:') ? selectedProjectId : null;
     version.current++;
     setLoading(false);
     setWorkspace(
@@ -222,7 +454,7 @@ export function Sidechats({
               conversationId: chat.conversationId,
               title: chat.title ?? t('settings.App.newSideChat'),
               profileId: chat.profileId,
-              folderId: null,
+              folderId: assignedProjectId,
               archived: false,
               createdAt: new Date().toISOString(),
             },
@@ -230,6 +462,13 @@ export function Sidechats({
           ],
         },
     );
+    if (assignedProjectId) {
+      void manage({
+        action: 'move',
+        conversationId: chat.conversationId,
+        folderId: assignedProjectId,
+      }).catch(() => {});
+    }
     onQueryChange('');
     setShowArchived(false);
     onOpen(chat);
@@ -261,10 +500,17 @@ export function Sidechats({
             setEdit(edit);
             return;
           }
-          ({ sources, needsPiModel, anyAvailable } = await readySidechatSources(
-            client,
-            current.sources,
-          ));
+          const sourcesKey = current.sources.map((s) => `${s.kind}:${s.profileId}`).join('|');
+          const cached = readyCache.current;
+          if (cached && cached.key === sourcesKey && Date.now() - cached.at < 60_000) {
+            ({ sources, needsPiModel, anyAvailable } = cached.result);
+          } else {
+            const ready = await readySidechatSources(client, current.sources);
+            if (ready.sources.length > 0) {
+              readyCache.current = { key: sourcesKey, at: Date.now(), result: ready };
+            }
+            ({ sources, needsPiModel, anyAvailable } = ready);
+          }
         } catch {
           if (currentRequest()) setEdit(edit);
           return;
@@ -275,16 +521,17 @@ export function Sidechats({
       setError(undefined);
       const rejectedProfiles = new Set<string>();
       while (currentRequest()) {
-        if (sources.length !== 1) {
+        if (sources.length === 0) {
           setEdit({ ...edit, sources, needsPiModel, anyAvailable });
           return;
         }
+        const ordered = sidechatCreateSources(sources, 'loaded').sources;
         // Reuse both keys until confirmed: the service deduplicates clientConversationId.
         // A sidebar refresh cannot resolve this key to its server-generated conversation ID.
         const draft = (pendingDraft.current ??= {
           id: edit.id,
-          profileId: sources[0]!.profileId,
-          sources,
+          profileId: ordered[0]!.profileId,
+          sources: ordered,
           anyAvailable,
         });
         try {
@@ -309,6 +556,7 @@ export function Sidechats({
           if (!currentRequest()) return;
 
           rejectedProfiles.add(draft.profileId);
+          readyCache.current = undefined;
           needsPiModel = true;
           sources = [];
           try {
@@ -538,139 +786,344 @@ export function Sidechats({
     }
   }
 
-  const rows = (items: SidechatSummary[]) =>
-    items.map((session) => (
-      <div className="sidechat-row" key={session.conversationId}>
-        <button
-          type="button"
-          className="sidechat-open"
-          draggable={canDrag}
-          data-dragging={
-            (dragged?.kind === 'session' && dragged.id === session.conversationId) || undefined
-          }
-          onDragStart={(event) => startDrag(event, { kind: 'session', id: session.conversationId })}
-          onDragEnd={finishDrag}
-          aria-current={selectedId === session.conversationId ? 'page' : undefined}
-          data-ui-tooltip={sidechatDisplayTitle(session.title)}
-          disabled={opening || fork.busy}
-          onContextMenu={(event) => {
-            if (!canDrag) return;
-            event.preventDefault();
-            const anchor = event.currentTarget;
-            const rect = anchor.getBoundingClientRect();
-            const point =
-              event.clientX || event.clientY
-                ? new DOMRect(event.clientX, event.clientY)
-                : new DOMRect(rect.left, rect.bottom);
-            setMenu({ session, anchor, point });
-          }}
-          onKeyDown={(event) => {
-            if (
-              !canDrag ||
-              !(event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))
-            )
-              return;
-            event.preventDefault();
-            const anchor = event.currentTarget;
-            const rect = anchor.getBoundingClientRect();
-            setMenu({ session, anchor, point: new DOMRect(rect.left, rect.bottom) });
-          }}
-          onClick={() => void open(session.conversationId)}
-        >
-          <span>{sidechatDisplayTitle(session.title)}</span>
-        </button>
-        <button
-          type="button"
-          className="icon-button sidechat-row-actions"
-          aria-label={t('desktop.sidechats.manageSession', {
-            title: sidechatDisplayTitle(session.title),
-          })}
-          disabled={!canDrag}
-          onClick={(event) => setEdit({ kind: 'session', session, anchor: event.currentTarget })}
-        >
-          <Icon name="more" />
-        </button>
-      </div>
-    ));
+  const activeItems: SidechatSummary[] = [];
+  const workingItems: SidechatSummary[] = [];
+  const settledItems: SidechatSummary[] = [];
+  const externalItems: SidechatSummary[] = [];
+  const returnAt = (session: SidechatSummary) =>
+    inbox.get(session.conversationId)?.inboxReturnAt ?? 0;
+  const sessionStatusKind = (session: SidechatSummary) => {
+    const isSelected = selectedId === session.conversationId;
+    const entry = inbox.get(session.conversationId);
+    const seen = isSelected || entry?.seen;
+    return session.status === 'running'
+      ? ('running' as const)
+      : !seen && session.status === 'attention'
+        ? ('attention' as const)
+        : !seen && (session.status === 'review' || entry?.inboxReturnAt !== undefined)
+          ? ('review' as const)
+          : ('done' as const);
+  };
 
-  function folderRows(parentId: string | null, ancestorMatches = false): ReactNode[] {
-    return folders
-      .filter((folder) => folder.parentId === parentId)
-      .flatMap((folder) => {
-        const showAll = ancestorMatches || matches(folder.name);
-        if (needle && !showAll && !visibleFolders.has(folder.id)) return [];
-        const items = sessions.filter(
-          (session) => session.folderId === folder.id && (showAll || matches(session.title)),
-        );
-        const children = folderRows(folder.id, showAll);
-        const expanded = Boolean(needle) || !collapsed.has(folder.id);
-        return [
-          <section className="sidechat-folder" key={folder.id}>
-            <div
-              className="sidechat-row"
-              data-drop-active={dropTarget === folder.id || undefined}
-              onDragOver={(event) => dragOver(event, folder.id)}
-              onDragLeave={dragLeave}
-              onDrop={(event) => void drop(event, folder.id)}
-            >
-              <button
-                type="button"
-                className="sidechat-folder-toggle"
-                draggable={canDrag}
-                data-dragging={
-                  (dragged?.kind === 'folder' && dragged.id === folder.id) || undefined
-                }
-                onDragStart={(event) => startDrag(event, { kind: 'folder', id: folder.id })}
-                onDragEnd={finishDrag}
-                aria-expanded={expanded}
-                onClick={() =>
-                  setCollapsed((previous) => {
-                    const next = new Set(previous);
-                    if (next.has(folder.id)) next.delete(folder.id);
-                    else next.add(folder.id);
-                    return next;
-                  })
-                }
-              >
-                <Icon name="chevron" />
-                <Icon name="folder" />
-                <span>{folder.name}</span>
-              </button>
+  const folderById = new Map(folders.map((folder) => [folder.id, folder]));
+  const projectMetaMap = readProjectMeta();
+  const projectMap = new Map<string, ProjectListItem>();
+  const rankMap = { attention: 0, running: 1, review: 2 };
+
+  for (const folder of folders) {
+    projectMap.set(folder.id, {
+      id: folder.id,
+      name: folder.name,
+      folder,
+      meta: projectMetaMap[folder.id],
+      activeCount: 0,
+    });
+  }
+  const folderByName = new Map(folders.map((folder) => [folder.name, folder.id]));
+  for (const session of sessions) {
+    const repoName = session.repo?.trim();
+    const projectId =
+      session.folderId ?? (repoName ? (folderByName.get(repoName) ?? `repo:${repoName}`) : null);
+    if (!projectId) continue;
+    let item = projectMap.get(projectId);
+    if (!item && repoName) {
+      item = { id: projectId, name: repoName, virtualRepo: true, activeCount: 0 };
+      projectMap.set(projectId, item);
+    }
+    if (!item) continue;
+    if (!isSessionSettled(session)) {
+      item.activeCount += 1;
+      const kind = sessionStatusKind(session);
+      if (kind !== 'done' && (!item.urgentStatus || rankMap[kind] < rankMap[item.urgentStatus])) {
+        item.urgentStatus = kind;
+      }
+    }
+  }
+  const projectItems = [...projectMap.values()];
+  const selectedProject = selectedProjectId ? projectMap.get(selectedProjectId) : undefined;
+  const matchesProject = (session: SidechatSummary) => {
+    if (!selectedProjectId || !selectedProject) return true;
+    if (selectedProject.virtualRepo) return session.repo?.trim() === selectedProject.name;
+    return session.folderId === selectedProject.id || session.repo?.trim() === selectedProject.name;
+  };
+
+  for (const session of sessions) {
+    if (!matchesProject(session)) continue;
+    if (!matches(session.title)) continue;
+    const settled = !showArchived && isSessionSettled(session);
+    if (showArchived) activeItems.push(session);
+    else if (session.external) externalItems.push(session);
+    else if (session.status === 'running') workingItems.push(session);
+    else if (settled) settledItems.push(session);
+    else activeItems.push(session);
+  }
+  if (!showArchived) activeItems.sort((a, b) => returnAt(b) - returnAt(a));
+
+  const rows = (items: SidechatSummary[]) =>
+    items.map((session) => {
+      const kind =
+        session.runtimeKind ??
+        workspace?.sources.find((source) => source.profileId === session.profileId)?.kind;
+      const harnessBadge = session.sourceLabel ?? (kind && harnessLabel(kind));
+      const harnessIcon =
+        kind && Object.hasOwn(runtimeIcons, kind)
+          ? runtimeIcons[kind as keyof typeof runtimeIcons]
+          : undefined;
+      const settled = isSessionSettled(session);
+      const assignedFolder = session.folderId ? folderById.get(session.folderId) : undefined;
+      const repoLabel = session.repo?.trim() || assignedFolder?.name || undefined;
+      const isSelected = selectedId === session.conversationId;
+      const entry = inbox.get(session.conversationId);
+      const seen = isSelected || entry?.seen;
+      const statusKind = settled
+        ? 'done'
+        : session.status === 'running'
+          ? 'running'
+          : !seen && session.status === 'attention'
+            ? 'attention'
+            : !seen && (session.status === 'review' || entry?.inboxReturnAt !== undefined)
+              ? 'review'
+              : 'done';
+      const statusText =
+        statusKind === 'running'
+          ? t('desktop.sidechats.working')
+          : statusKind === 'attention'
+            ? t('desktop.sidechats.attention')
+            : statusKind === 'review'
+              ? t('desktop.sidechats.done')
+              : sidechatRelTime(session.updatedAt ?? session.createdAt);
+      const subLeft = session.branch
+        ? `⎇ ${session.branch}`
+        : session.toolCount
+          ? t('desktop.sidechats.steps', { count: session.toolCount })
+          : '';
+
+      const hasCodeMeta = !settled && Boolean(repoLabel || subLeft);
+
+      return (
+        <div
+          className={`sidechat-row sidechat-t3-card${hasCodeMeta ? ' is-rich' : ' is-compact'}${session.external ? ' is-external' : ''}${settled ? ' is-settled' : ''}`}
+          data-status={statusKind}
+          key={session.conversationId}
+        >
+          <button
+            type="button"
+            className="sidechat-open"
+            draggable={canDrag && !session.external}
+            data-dragging={
+              (dragged?.kind === 'session' && dragged.id === session.conversationId) || undefined
+            }
+            onDragStart={(event) =>
+              startDrag(event, { kind: 'session', id: session.conversationId })
+            }
+            onDragEnd={finishDrag}
+            aria-current={isSelected ? 'page' : undefined}
+            data-harness={harnessBadge || undefined}
+            data-ui-tooltip={
+              session.summaryLine
+                ? `${sidechatDisplayTitle(session.title)}\n${session.summaryLine}`
+                : sidechatDisplayTitle(session.title)
+            }
+            disabled={opening || fork.busy}
+            onContextMenu={(event) => {
+              if (session.external || !canDrag) return;
+              event.preventDefault();
+              const anchor = event.currentTarget;
+              const rect = anchor.getBoundingClientRect();
+              const point =
+                event.clientX || event.clientY
+                  ? new DOMRect(event.clientX, event.clientY)
+                  : new DOMRect(rect.left, rect.bottom);
+              setMenu({ session, anchor, point });
+            }}
+            onKeyDown={(event) => {
+              if (
+                session.external ||
+                !canDrag ||
+                !(event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))
+              )
+                return;
+              event.preventDefault();
+              const anchor = event.currentTarget;
+              const rect = anchor.getBoundingClientRect();
+              setMenu({ session, anchor, point: new DOMRect(rect.left, rect.bottom) });
+            }}
+            onClick={() => void open(session.conversationId)}
+          >
+            {hasCodeMeta ? (
+              <span className="sidechat-row-body">
+                {repoLabel && (
+                  <span className="sidechat-t3-line1">
+                    <span className="sidechat-t3-repo">
+                      <span
+                        className={`sidechat-t3-mono tone-${projectTone(repoLabel)}`}
+                        aria-hidden="true"
+                      >
+                        {projectMonogram(repoLabel)}
+                      </span>
+                      <span className="sidechat-t3-repo-name">{repoLabel}</span>
+                    </span>
+                    <span className={`sidechat-t3-status is-${statusKind}`}>
+                      {statusKind !== 'done' && (
+                        <span
+                          className={`sidechat-status-dot is-${statusKind}`}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span>{statusText}</span>
+                    </span>
+                  </span>
+                )}
+                <span className="sidechat-t3-line-title">
+                  <span className="sidechat-t3-title">{sidechatDisplayTitle(session.title)}</span>
+                  {!repoLabel && (
+                    <span className={`sidechat-t3-status is-${statusKind}`}>
+                      {statusKind !== 'done' && (
+                        <span
+                          className={`sidechat-status-dot is-${statusKind}`}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span>{statusText}</span>
+                    </span>
+                  )}
+                </span>
+                <span className="sidechat-t3-line3">
+                  <span className="sidechat-t3-branch">{subLeft}</span>
+                  {harnessIcon ? (
+                    <img
+                      className="sidechat-t3-provider-icon"
+                      src={harnessIcon}
+                      alt={harnessBadge ?? ''}
+                      title={harnessBadge ?? ''}
+                    />
+                  ) : (
+                    harnessBadge && <span className="sidechat-t3-provider">{harnessBadge}</span>
+                  )}
+                </span>
+              </span>
+            ) : (
+              <span className="sidechat-t3-compact-row">
+                {harnessIcon ? (
+                  <img
+                    className="sidechat-t3-provider-icon is-leading"
+                    src={harnessIcon}
+                    alt={harnessBadge ?? ''}
+                    title={harnessBadge ?? ''}
+                  />
+                ) : statusKind === 'done' ? (
+                  <span className="sidechat-status-dot is-done" aria-hidden="true" />
+                ) : null}
+                <span className="sidechat-t3-title">{sidechatDisplayTitle(session.title)}</span>
+                <span className={`sidechat-t3-status is-${statusKind}`}>
+                  {statusKind !== 'done' && (
+                    <span className={`sidechat-status-dot is-${statusKind}`} aria-hidden="true" />
+                  )}
+                  <span>{statusText}</span>
+                </span>
+              </span>
+            )}
+          </button>
+          {!session.external && (
+            <div className="sidechat-row-actions-group">
+              {!settled &&
+                !session.archived &&
+                session.status !== 'running' &&
+                session.status !== 'attention' && (
+                  <button
+                    type="button"
+                    className="icon-button sidechat-row-settle"
+                    aria-label={t('desktop.sidechats.settle')}
+                    data-ui-tooltip={t('desktop.sidechats.settle')}
+                    onClick={() => settleSession(session)}
+                  >
+                    <Icon name="check" />
+                  </button>
+                )}
               <button
                 type="button"
                 className="icon-button sidechat-row-actions"
-                aria-label={t('desktop.sidechats.manageFolder', { name: folder.name })}
+                aria-label={t('desktop.sidechats.manageSession', {
+                  title: sidechatDisplayTitle(session.title),
+                })}
                 disabled={!canDrag}
                 onClick={(event) =>
-                  setEdit({ kind: 'folder', folder, anchor: event.currentTarget })
+                  setEdit({ kind: 'session', session, anchor: event.currentTarget })
                 }
               >
                 <Icon name="more" />
               </button>
             </div>
-            {expanded && (
-              <div className="sidechat-folder-items">
-                {rows(items)}
-                {children}
-                {showEmptyStates && !items.length && !children.length && (
-                  <p className="sidechat-empty">{t('desktop.sidechats.emptyFolder')}</p>
-                )}
-              </div>
-            )}
-          </section>,
-        ];
-      });
+          )}
+        </div>
+      );
+    });
+
+  function section(
+    kind: 'working' | 'settled' | 'externalCli',
+    items: SidechatSummary[],
+    open: boolean,
+    setOpen: (value: boolean) => void,
+  ) {
+    if (!items.length) return null;
+    const expanded = Boolean(needle) || open;
+    const limit = kind === 'settled' && !needle ? settledLimit : items.length;
+    const visible = expanded ? items.slice(0, limit) : [];
+    const remaining = items.length - visible.length;
+    const content = (
+      <>
+        {rows(visible)}
+        {remaining > 0 && (
+          <button
+            type="button"
+            className="sidechat-t3-worked-more"
+            onClick={() => setSettledLimit((current) => current + 15)}
+          >
+            {t('desktop.sidechats.showMore', { count: remaining })}
+          </button>
+        )}
+      </>
+    );
+    return (
+      <div className="sidechat-t3-section">
+        <button
+          type="button"
+          className="sidechat-t3-section-toggle"
+          aria-expanded={expanded}
+          disabled={Boolean(needle)}
+          onClick={() => {
+            if (kind === 'settled' && open) setSettledLimit(15);
+            setOpen(!open);
+          }}
+        >
+          {kind === 'working' && (
+            <span className="sidechat-status-dot is-running" aria-hidden="true" />
+          )}
+          <span>{t(`desktop.sidechats.${kind}`)}</span>
+          <span className="sidechat-t3-count">{items.length}</span>
+          <Icon name="chevron" />
+        </button>
+        {expanded &&
+          (kind === 'settled' ? (
+            <div className="sidechat-t3-settled-list">{content}</div>
+          ) : (
+            content
+          ))}
+      </div>
+    );
   }
 
   return (
     <>
-      <UiSearchField
-        className="session-search"
-        ariaLabel={t('desktop.sidechats.search')}
-        placeholder={t('desktop.sidechats.search')}
-        value={query}
-        onChange={onQueryChange}
-      />
+      {!onOpenSearch && (
+        <UiSearchField
+          className="session-search"
+          ariaLabel={t('desktop.sidechats.search')}
+          placeholder={t('desktop.sidechats.search')}
+          value={query}
+          onChange={onQueryChange}
+        />
+      )}
       {children}
       <section className="sidechat-list" aria-label={t('settings.App.sideChats')}>
         <div
@@ -680,18 +1133,97 @@ export function Sidechats({
           onDragLeave={dragLeave}
           onDrop={(event) => void drop(event, null)}
         >
-          <h2 className="session-section-title">{t('settings.App.sideChats')}</h2>
+          {showArchived ? (
+            <button
+              type="button"
+              className="project-active-pill"
+              onClick={() => setShowArchived(false)}
+            >
+              <span className="project-active-pill-name">{t('desktop.sidechats.showActive')}</span>
+            </button>
+          ) : selectedProject ? (
+            <button
+              type="button"
+              className="project-active-pill"
+              onClick={() => setProjectPickerOpen((v) => !v)}
+            >
+              <span
+                className={`project-monogram tone-${projectTone(selectedProject.name)}`}
+                aria-hidden="true"
+              >
+                {projectMonogram(selectedProject.name)}
+              </span>
+              <span className="project-active-pill-name">{selectedProject.name}</span>
+              <span
+                className="project-active-pill-clear"
+                role="button"
+                tabIndex={0}
+                aria-label={t('desktop.sidechats.allProjects')}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setSelectedProjectId(null);
+                }}
+              >
+                ×
+              </span>
+            </button>
+          ) : (
+            <h2 className="session-section-title">{t('settings.App.sideChats')}</h2>
+          )}
           {dragged && (
             <span className="sidechat-drop-hint">{t('desktop.sidechats.dropAtRoot')}</span>
           )}
-          <SidechatCreateMenu
-            disabled={createDisabled}
-            folderDisabled={!workspace}
-            onCreateChat={(anchor) => void createChat(anchor)}
-            onCreateFolder={(anchor) =>
-              setEdit({ kind: 'folder-create', id: crypto.randomUUID(), anchor })
-            }
-          />
+          <div className="sidechat-heading-actions">
+            {onOpenSearch && (
+              <button
+                type="button"
+                className="icon-button project-switcher-trigger"
+                aria-label={t('desktop.sidechats.search')}
+                data-ui-tooltip={`${t('desktop.sidechats.search')} (⌘K)`}
+                onClick={onOpenSearch}
+              >
+                <Icon name="search" />
+              </button>
+            )}
+            <ProjectSwitcherPopover
+              open={projectPickerOpen}
+              onOpenChange={setProjectPickerOpen}
+              disabled={!workspace}
+              projects={projectItems}
+              selectedProjectId={selectedProjectId}
+              onSelectProject={(id) => {
+                setShowArchived(false);
+                setSelectedProjectId(id);
+              }}
+              onManageFolder={(folder, anchor) => setEdit({ kind: 'folder', folder, anchor })}
+              manage={manage}
+              onCreatedProject={(id) => {
+                setShowArchived(false);
+                setSelectedProjectId(id);
+              }}
+              archivedCount={workspace?.sessions.filter((s) => s.archived).length ?? 0}
+              showArchived={showArchived}
+              onToggleArchived={() => setShowArchived((value) => !value)}
+            />
+            <SidechatCreateMenu
+              disabled={createDisabled}
+              folderDisabled={!workspace}
+              onCreateChat={(anchor) => {
+                if (onNewSidechat) {
+                  onNewSidechat({
+                    projectId: selectedProjectId,
+                    projectName: selectedProject?.name,
+                    sources: workspace?.sources ?? [],
+                  });
+                  return;
+                }
+                void createChat(anchor);
+              }}
+              onCreateFolder={(anchor) =>
+                setEdit({ kind: 'folder-create', id: crypto.randomUUID(), anchor })
+              }
+            />
+          </div>
         </div>
         {(creating || moving || fork.busy) && (
           <p role="status">
@@ -728,8 +1260,29 @@ export function Sidechats({
         )}
         {workspace && (
           <>
-            {rows(sessions.filter((session) => !session.folderId && matches(session.title)))}
-            {folderRows(null)}
+            {rows(activeItems)}
+            {!showArchived && (
+              <div
+                className="sidechat-t3-footer-shelves"
+                data-has-active={activeItems.length > 0 || workingItems.length > 0 || undefined}
+              >
+                {section('working', workingItems, workingOpen, setWorkingOpen)}
+                {section('settled', settledItems, settledOpen, setSettledOpen)}
+                {section('externalCli', externalItems, externalOpen, setExternalOpen)}
+              </div>
+            )}
+            {settleToast && (
+              <FeedbackToast
+                event={settleToast}
+                onDismiss={() => setSettleToast(undefined)}
+                action={{
+                  children: t('desktop.sidechats.undo'),
+                  onPress: undoSettle,
+                }}
+              >
+                {t('desktop.sidechats.settledToast', { title: settleToast.title })}
+              </FeedbackToast>
+            )}
             {showListEmptyState && (
               <UiEmptyState
                 className={
@@ -764,16 +1317,6 @@ export function Sidechats({
             )}
             {showRuntimePlaceholder && !listEmpty && (
               <SidechatRuntimePlaceholder onConfigure={onConfigureRuntime} />
-            )}
-            {(showArchived || workspace.sessions.some((session) => session.archived)) && (
-              <button
-                className="sidechat-archive-toggle"
-                onClick={() => setShowArchived(!showArchived)}
-              >
-                {t(
-                  showArchived ? 'desktop.sidechats.showActive' : 'desktop.sidechats.showArchived',
-                )}
-              </button>
             )}
           </>
         )}
@@ -1113,9 +1656,7 @@ function SidechatEditor({
             options={sources.map((source) => ({
               value: source.profileId,
               label:
-                (Object.hasOwn(harnessLabels, source.kind)
-                  ? harnessLabels[source.kind as keyof typeof harnessLabels]
-                  : source.kind) +
+                harnessLabel(source.kind) +
                 (sources.filter((item) => item.kind === source.kind).length > 1
                   ? ' · ' + source.profileId
                   : ''),

@@ -30,6 +30,7 @@ private struct InstalledSetupSave: Decodable {
     private let config: CollectorConfig
     private let location: DesktopLocation
     private var web: WKWebView!
+    private let webContentRecovery = DesktopWebContentRecovery()
     private var inspection: Task<[String: Any], Error>?
     var transferredWindow = false
     private var busy = false
@@ -61,7 +62,7 @@ private struct InstalledSetupSave: Decodable {
         configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "hh")
         DesktopLanguage.install(in: configuration)
         configuration.setURLSchemeHandler(self, forURLScheme: "hh")
-        web = WKWebView(frame: .zero, configuration: configuration); web.navigationDelegate = self
+        web = SystemAppearanceWebView(frame: .zero, configuration: configuration); web.navigationDelegate = self
         window.contentView = web
         runtime.onCodexCliProgress = { [weak self] progress in
             guard let self else { return }
@@ -88,6 +89,25 @@ private struct InstalledSetupSave: Decodable {
     func hide() { if !transferredWindow { window.orderOut(nil) } }
     func notifyLanguageRestartFailed() {
         web.evaluateJavaScript("window.dispatchEvent(new Event('hh-language-restart-failed'))", completionHandler: nil)
+    }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard webView === web, !transferredWindow else { return }
+        let entry = location.entry(page: settingsOnly ? "setup-settings" : "setup")
+        webContentRecovery.recover(webView, location: location, entry: entry) { [weak self] in
+            guard let self, !self.transferredWindow else { return }
+            let show = self.onLaunchContentReady
+            self.onLaunchContentReady = nil
+            show?(self.window)
+        }
+    }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        webContentRecovery.finished(navigation, failed: false)
+    }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if !transferredWindow { webContentRecovery.finished(navigation, failed: true) }
+    }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if !transferredWindow { webContentRecovery.finished(navigation, failed: true) }
     }
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         decisionHandler(location.allows(navigationAction.request.url) ? .allow : .cancel)

@@ -21,6 +21,7 @@
     {
       "path": "../fs"
     },
-    { "path": "../model-usage" }
+    { "path": "../model-usage" },
+    { "path": "../prompts" }
   ]
 }
