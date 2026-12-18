@@ -3556,7 +3556,7 @@ export function ChatView({
             {...(progressRunId && { onOpen: () => openRun(progressRunId) })}
           />
         )}
-        {chat?.status === 'cancelled' && (
+        {chat?.status === 'cancelled' && !chat.messages.at(-1)?.sidechatOutcome && (
           <div className="execution-stopped" role="status">
             {t('desktop.chat.stopped')}
           </div>
@@ -3574,6 +3574,7 @@ export function ChatView({
         )}
         {chat &&
           (chat.status === 'failed' || chat.status === 'unknown_outcome') &&
+          !chat.messages.at(-1)?.sidechatOutcome &&
           !(chat.writerBlocked && chat.failureReason === 'runtime_session_busy') && (
             <div className="runtime-progress" role="status">
               <strong>

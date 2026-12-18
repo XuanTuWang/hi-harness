@@ -28,6 +28,7 @@ export function canQuoteMessage(
     message.runId === chat.runId &&
     !['succeeded', 'failed', 'cancelled'].includes(chat.status);
   return (
+    !message.sidechatOutcome &&
     Boolean((message.text || message.quote?.text)?.trim()) &&
     message.origin !== 'event' &&
     message.origin !== 'session' &&

@@ -10,7 +10,7 @@ export async function sidechatAnchor(
   storage: RuntimeConversationOptions['storage'],
   context: RequestContext,
   end: MessageView,
-): Promise<{ runId: string; nativeId?: string } | undefined> {
+): Promise<{ runId: string; nativeId?: string; localStop?: boolean } | undefined> {
   const conversationId = end.conversationId;
   const anchor = (message: MessageView) => {
     const runId = message.syncedTurn?.anchorRunId ?? message.forkSourceRunId ?? message.originRunId;
@@ -41,7 +41,8 @@ export async function sidechatAnchor(
         const turn = work.find(({ value: w }) => w.view.messageId === value.messageId)?.value.view;
         if (turn?.runId && (turn.state === 'cancelled' || turn.state === 'failed')) {
           const run = await getRunDetail(tx, turn.runId);
-          if (run?.value.events.some((event) => event.nativeRunId)) return { runId: turn.runId };
+          if (run?.value.events.some((event) => event.nativeRunId))
+            return { runId: turn.runId, localStop: true };
         }
         throughSeq = value.seq - 1;
       }
@@ -49,11 +50,16 @@ export async function sidechatAnchor(
   });
 }
 
+export function stoppedTurn(status: string): status is 'interrupted' | 'failed' {
+  return status === 'interrupted' || status === 'failed';
+}
+
 // The native reader returns the latest page first. Stop at the last verified
 // local reply. A missing anchor must never turn into a full transcript import.
 export async function sidechatSuffix(
   anchor: string,
   read: (cursor?: string) => Promise<SidechatTurnPage>,
+  localStop = false,
 ) {
   const mismatch = new ApplicationError(
     'sidechat_history_mismatch',
@@ -85,14 +91,22 @@ export async function sidechatSuffix(
         !turn.id ||
         seen.has(turn.id) ||
         turn.id === anchor ||
-        turn.status !== 'completed' ||
-        !turn.assistant?.trim()
+        (!stoppedTurn(turn.status) && (turn.status !== 'completed' || !turn.assistant?.trim()))
       )
         throw mismatch;
       seen.add(turn.id);
     }
     pages.push(suffix);
-    if (index >= 0) return pages.reverse().flat();
+    if (index >= 0) {
+      // A local stop already has a question but no assistant row. Preserve
+      // its native position before later answers, including on nested forks.
+      if (localStop) {
+        const stopped = page.turns[index]!;
+        if (!stoppedTurn(stopped.status)) throw mismatch;
+        suffix.unshift(stopped);
+      }
+      return pages.reverse().flat();
+    }
     cursor = page.nextCursor;
     if (!cursor || cursors.has(cursor)) break;
     cursors.add(cursor);

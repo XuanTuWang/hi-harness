@@ -53,8 +53,8 @@ export interface MessageView {
   originRunId?: string;
   /** Groups inherited questions and replies by their original run, never a live run binding. */
   forkSourceRunId?: string;
-  /** A completed external turn, with its last trusted local run for ownership checks. */
-  syncedTurn?: { id: string; anchorRunId: string };
+  /** A native turn, with its last trusted local run for ownership checks. */
+  syncedTurn?: { id: string; anchorRunId: string; outcome?: 'interrupted' | 'failed' };
   /** Only the final inherited reply links to the immediate parent side chat. */
   forkedFromConversationId?: string;
   /** Trigger source persisted at enqueue time, before a Run exists. */

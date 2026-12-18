@@ -107,6 +107,17 @@ export function stripSidechatSystemText(text: string) {
 
 export function sidechatDisplayMessages(messages: readonly ChatMessage[]): ChatMessage[] {
   return messages.flatMap((message) => {
+    if (message.sidechatOutcome)
+      return [
+        {
+          ...message,
+          text: t(
+            message.sidechatOutcome === 'interrupted'
+              ? 'desktop.chat.stopped'
+              : 'desktop.chat.runFailed',
+          ),
+        },
+      ];
     if (message.externalQuestion) return [{ ...message, text: t('desktop.chat.externalQuestion') }];
     const text = stripSidechatSystemText(message.text);
     const quoteText = message.quote && stripSidechatSystemText(message.quote.text);

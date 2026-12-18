@@ -53,6 +53,8 @@ export interface ChatMessage {
   canFork?: true;
   /** The external client supplied no independently verified user-facing text. */
   externalQuestion?: true;
+  /** A terminal marker, never a partial answer or native error text. */
+  sidechatOutcome?: 'interrupted' | 'failed';
   /** Only the final inherited reply links to the immediate parent side chat. */
   forkedFromConversationId?: string;
   text: string;

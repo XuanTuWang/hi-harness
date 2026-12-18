@@ -1,3 +1,4 @@
+import { stoppedTurn } from './sidechat-history.js';
 import type { SidechatTurnPage } from '@hi-harness/harness-adapter';
 import { withModelUsageSource } from '@hi-harness/model-usage';
 import { indexTranscriptMessage } from './session-transcript.js';
@@ -179,6 +180,7 @@ async function copyForkTranscript(
   }
   const ids = new Map<string, string>();
   let seq = 0;
+  let lastSync = 0;
   for (const row of rows) {
     const questionRun = questionRuns.get(row.messageId);
     if (
@@ -215,8 +217,39 @@ async function copyForkTranscript(
       ...(row.eventReference && { eventReference: row.eventReference }),
     };
     await state.insert('conversation-messages', conversationMessageKey(conversationId, seq), copy);
+    if (externalTurn(copy)) lastSync = seq;
   }
+  if (lastSync) await state.put('sidechat-last-sync', conversationId, lastSync);
 }
+
+function externalTurn(message: MessageView) {
+  // A locally stopped run also has a native turn marker.
+  return !!message.syncedTurn && !message.forkSourceRunId;
+}
+
+async function hasUnseenTurns(state: ConversationRows, conversationId: string, seenId: string) {
+  const [last] = await state.messages({ conversationId, latest: true, limit: 1 });
+  if (!last || last.messageId === seenId) return false;
+  if (externalTurn(last)) return true;
+
+  // Local follow-ups can hide a sync from a window still showing an older reply.
+  const lastSync = await state.get('sidechat-last-sync', conversationId);
+  const seen = await state.message(conversationId, seenId);
+  if (lastSync !== undefined) return !seen || seen.seq < lastSync;
+
+  // Older chats lack the sync index. Read only the gap after the displayed
+  // message. Native and synthesized message IDs may have no local row.
+  if (!seen) return false;
+  let afterSeq = seen.seq;
+  while (afterSeq < last.seq) {
+    const rows = await state.messages({ conversationId, afterSeq, limit: 32 });
+    if (rows.some(externalTurn)) return true;
+    if (rows.length < 32) break;
+    afterSeq = rows.at(-1)!.seq;
+  }
+  return false;
+}
+
 function dispatchCandidates(unfinished: Work[]) {
   const head = unfinished.find((item) => item.phase !== 'queued') ?? unfinished[0];
   const preferred =
@@ -355,13 +388,19 @@ export function createConversationService(deps: ConversationDependencies): Conve
   return createManagedConversationService(deps);
 }
 
-type ManagedConversationService = ConversationService & {
+type ManagedConversationService = Omit<ConversationService, 'deliver'> & {
+  deliver(
+    context: RequestContext,
+    input: DeliverMessageInput,
+    refresh?: boolean | { error: unknown },
+  ): Promise<DeliveryReceipt>;
   appendSidechatTurns(
     context: RequestContext,
     end: MessageView,
     binding: Pick<ConversationSession, 'profileId' | 'nativeSessionId'>,
     anchorRunId: string,
     turns: SidechatTurnPage['turns'],
+    localStopId?: string,
   ): Promise<void>;
 };
 
@@ -1926,7 +1965,14 @@ export function createManagedConversationService(
   }
 
   const service: ManagedConversationService = {
-    async appendSidechatTurns(context, end, { profileId, nativeSessionId }, anchorRunId, turns) {
+    async appendSidechatTurns(
+      context,
+      end,
+      { profileId, nativeSessionId },
+      anchorRunId,
+      turns,
+      localStopId,
+    ) {
       const { conversationId } = end;
       await transaction(context, async (state) => {
         const view = await withRuntimeSelection(
@@ -1959,8 +2005,10 @@ export function createManagedConversationService(
           if (value > latest) latest = value;
           return latest;
         };
+        let lastSync = 0;
         for (const turn of turns) {
-          if (turn.status !== 'completed' || !turn.assistant)
+          const outcome = stoppedTurn(turn.status) ? turn.status : undefined;
+          if (!outcome && (turn.status !== 'completed' || !turn.assistant))
             throw new ApplicationError(
               'sidechat_history_unavailable',
               'Incomplete side chat history',
@@ -1972,14 +2020,26 @@ export function createManagedConversationService(
             transcriptOnly: true as const,
             syncedTurn: { id: turn.id, anchorRunId },
           };
-          const text = questions.get(turn.id) ?? turn.questionInput?.verifiedText ?? '';
-          await append(state, { ...base, role: 'user', text }, timestamp(turn.startedAt));
-          await append(
+          if (turn.id !== localStopId) {
+            const text = questions.get(turn.id) ?? turn.questionInput?.verifiedText ?? '';
+            await append(state, { ...base, role: 'user', text }, timestamp(turn.startedAt));
+          }
+          const reply = await append(
             state,
-            { ...base, role: 'assistant', text: turn.assistant },
-            timestamp(turn.completedAt),
+            {
+              ...base,
+              role: 'assistant',
+              text: outcome ? '' : turn.assistant!,
+              ...(outcome && { syncedTurn: { ...base.syncedTurn, outcome } }),
+              // A local stop already has its question. Group it with this
+              // marker when copying without giving the marker a live run.
+              ...(turn.id === localStopId && { forkSourceRunId: anchorRunId }),
+            },
+            timestamp(turn.completedAt ?? turn.startedAt),
           );
+          if (externalTurn(reply)) lastSync = reply.seq;
         }
+        if (lastSync) await state.put('sidechat-last-sync', conversationId, lastSync);
       });
     },
     async saveSidechatFork(context, input, creationKey, nativeSessionId) {
@@ -2699,7 +2759,7 @@ export function createManagedConversationService(
         return { status: 'deferred' };
       return candidate;
     },
-    async deliver(context, input) {
+    async deliver(context, input, refresh) {
       if (input.eventReference !== undefined) {
         const parsed = MessageEventReferenceSchema.safeParse(input.eventReference);
         if (!parsed.success)
@@ -2826,20 +2886,18 @@ export function createManagedConversationService(
           (await state.deliveries({ conversationId: input.conversationId, limit: 1 }))[0]?.origin;
         if (owner && !sameAuthority(owner, context))
           throw new ApplicationError('forbidden', 'Conversation input owner mismatch');
-        // Check inside admission, after duplicate handling. A second window
-        // may have synced a reply since this sender last rendered the chat.
-        if (input.seenMessageId !== undefined) {
-          const [last] = await state.messages({
-            conversationId: input.conversationId,
-            latest: true,
-            limit: 1,
-          });
-          if (last?.syncedTurn && last.messageId !== input.seenMessageId)
-            throw new ApplicationError(
-              'sidechat_history_updated',
-              'Review the latest messages before sending',
-            );
-        }
+        // Only new deliveries depend on the latest history. A retry above
+        // returns its original receipt even if this refresh failed.
+        if (typeof refresh === 'object') throw refresh.error;
+        if (
+          refresh ||
+          (input.seenMessageId !== undefined &&
+            (await hasUnseenTurns(state, input.conversationId, input.seenMessageId)))
+        )
+          throw new ApplicationError(
+            'sidechat_history_updated',
+            'Review the latest messages before sending',
+          );
         if (input.eventAdmission) {
           if (input.trigger?.kind !== 'event')
             throw new ApplicationError('invalid_request', 'Event admission requires event trigger');

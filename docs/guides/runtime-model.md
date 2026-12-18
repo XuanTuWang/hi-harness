@@ -66,6 +66,8 @@ Each harness adapter declares the two actions separately. Codex currently suppor
 
 When you continue the same Codex chat in another client, hi harness checks for new replies when you return and before sending or copying. It uses the question saved locally by hi harness when available. For plain text typed in the interactive Codex terminal, it checks the session, timestamp and exact text against recent input history. If the question cannot be verified, you see the reply and a prompt to read the question in the sending client. This keeps private instructions added by that client out of the chat. A copy includes the updated history. An existing branch keeps its own history.
 
+When you reopen a linked Codex session from history, hi harness returns to its original side chat. Interrupted or failed turns keep their place in the chat. You can copy the chat or fork from a completed reply that follows them.
+
 If a new reply arrives while you are composing a message, review it and send your draft again. If the histories no longer match, try **Fork from here** on a reply before the gap.
 
 If hi harness cannot confirm whether a branch was created, check your harness history. Retrying the same request will not create a second branch. Select **Start a new branch** only if you have checked the history and want to send a new request.

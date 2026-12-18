@@ -74,6 +74,16 @@ const finalReply = z.object({
 function sidechatTurn(turn: z.infer<typeof turns>[number], questionInput?: QuestionInput) {
   if (!turn.id) throw new Error('Native history turn identity is unavailable');
   const identity = { id: turn.id, status: turn.status ?? 'unknown' };
+  const startedAt = turnTimestamp(turn.startedAt);
+  const completedAt = turnTimestamp(turn.completedAt);
+  const summary = {
+    ...identity,
+    ...(startedAt && { startedAt }),
+    ...(completedAt && { completedAt }),
+    ...(questionInput && { questionInput }),
+  };
+  // Preserve terminal boundaries without importing partial answers or native diagnostics.
+  if (turn.status === 'interrupted' || turn.status === 'failed') return summary;
   if (turn.status !== 'completed' || (turn.itemsView && turn.itemsView !== 'full')) return identity;
   // Preserve the boundary even when this turn cannot be represented as one
   // question and answer. Do not import attachments, tool output or hidden replies.
@@ -90,15 +100,7 @@ function sidechatTurn(turn: z.infer<typeof turns>[number], questionInput?: Quest
   }
   const answer = finalReply.safeParse(reply);
   if (!question || !answer.success || !answer.data.text.trim()) return identity;
-  const startedAt = turnTimestamp(turn.startedAt);
-  const completedAt = turnTimestamp(turn.completedAt);
-  return {
-    ...identity,
-    assistant: answer.data.text,
-    ...(questionInput && { questionInput }),
-    ...(startedAt && { startedAt }),
-    ...(completedAt && { completedAt }),
-  };
+  return { ...summary, assistant: answer.data.text };
 }
 
 export function codexHistoryProtocol(
