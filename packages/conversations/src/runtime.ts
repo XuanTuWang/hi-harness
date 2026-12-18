@@ -69,6 +69,7 @@ import {
   indexTranscriptMessage,
   localSidechatForSession,
   readTranscript,
+  requireSidechatOwner,
   sessionsCollection,
   type TranscriptBinding,
 } from './session-transcript.js';
@@ -525,6 +526,14 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     const found = await options.storage.transaction(context, (tx) => readRun(tx, context, id));
     if (!found) throw new ApplicationError('not_found', 'Run not found');
     return found;
+  }
+  async function loadSidechatRun(context: RequestContext, runId: string) {
+    return options.storage.transaction(context, async (tx) => {
+      await requireSidechatOwner(tx, context, { runId });
+      const run = await readRun(tx, context, runId);
+      if (!run) throw new ApplicationError('not_found', 'Run not found');
+      return run;
+    });
   }
   async function sessionHistory(
     context: RequestContext,
@@ -2688,7 +2697,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       'Could not verify the latest side chat history',
     );
     try {
-      const { detail } = await load(context, point.runId);
+      const { detail } = await loadSidechatRun(context, point.runId);
       const binding = (await sessionHistory(context, id)).at(-1) ?? view.historySession;
       const anchor =
         point.nativeId ?? detail.events.find((event) => event.nativeRunId)?.nativeRunId;
@@ -2723,7 +2732,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     } catch (error) {
       if (
         error instanceof ApplicationError &&
-        (error.code === 'sidechat_history_updated' || error.code === 'sidechat_history_mismatch')
+        (error.code === 'forbidden' ||
+          error.code === 'sidechat_history_updated' ||
+          error.code === 'sidechat_history_mismatch')
       )
         throw error;
       throw unavailable;
@@ -2810,7 +2821,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         (end.syncedTurn && !forks.historySync)
       )
         throw new ApplicationError('invalid_request', 'Side chat fork point is unavailable');
-      const { detail } = await load(context, runId);
+      const { detail } = await loadSidechatRun(context, runId);
       const lastTurnId =
         end.syncedTurn?.id ??
         (whole && (end.forkSourceRunId || !forks.throughTurn)
@@ -2879,7 +2890,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         input.messageId,
         input.requestId,
       ]);
-      const scoped = identity(context, key);
+      const scoped = JSON.stringify([identity(context, key), context.delegationRef]);
       const pending = pendingForks.get(scoped);
       if (pending) return pending;
       const task = forkSidechat(context, input, key).finally(() => pendingForks.delete(scoped));

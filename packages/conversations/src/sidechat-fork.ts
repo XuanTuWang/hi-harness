@@ -6,6 +6,7 @@ import {
   type RequestContext,
 } from '@hi-harness/contracts';
 import { getRunDetails } from './run-details.js';
+import { requireSidechatOwner } from './session-transcript.js';
 import type { RuntimeConversationOptions } from './chat-api.js';
 
 type ConfirmedFork = { nativeId: string; messageId: string };
@@ -79,9 +80,14 @@ export async function forkOnce(
   );
   const previous = await storage.transaction(context, async (tx) => {
     const saved = await tx.get<string>('conversation-creations', key);
-    if (saved) return { conversationId: saved.value };
+    // A replay skips dispatch, so it must establish ownership independently.
+    if (saved) {
+      await requireSidechatOwner(tx, context, { conversationId: saved.value });
+      return { conversationId: saved.value };
+    }
     const intent = await tx.get<Partial<ConfirmedFork>>('sidechat-fork-intents', key);
     if (!intent) return;
+    await requireSidechatOwner(tx, context, { conversationId: input.conversationId });
     const { nativeId, messageId = input.messageId } = intent.value;
     if (!nativeId || !messageId) throw unconfirmed;
     return { nativeId, messageId };
