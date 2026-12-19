@@ -28,8 +28,7 @@ import type {
   SubagentActivity,
 } from '@hi-harness/harness-adapter/driver';
 import { z } from 'zod';
-import { constants, createReadStream } from 'node:fs';
-import { lstat, open } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { customModels, customCatalog } from '@hi-harness/harness-adapter/driver';
 import { createHash } from 'node:crypto';
@@ -41,27 +40,6 @@ import {
 } from './codex-workspace.js';
 import { codexHistoryProtocol } from './codex-history.js';
 import { optional, traceText, toolFailureText } from '@hi-harness/harness-adapter/driver';
-
-const tailBytes = 256 * 1024;
-
-async function recentInputs(home: string, threadId: string) {
-  const path = resolve(home, 'history.jsonl');
-  if (!(await lstat(path)).isFile()) return [];
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  try {
-    const stat = await file.stat();
-    if (!stat.isFile() || !stat.size) return [];
-    const size = Math.min(stat.size, tailBytes);
-    const data = Buffer.alloc(size);
-    const { bytesRead } = await file.read(data, 0, size, stat.size - size);
-    if (bytesRead !== size) return [];
-    // Ignore a partial first record and a last line still being written.
-    const lines = data.toString('utf8').split('\n');
-    return lines.slice(stat.size > size ? 1 : 0, -1).filter((line) => line.includes(threadId));
-  } finally {
-    await file.close();
-  }
-}
 
 type NativeThreadSettings = {
   model?: string;
@@ -1089,7 +1067,6 @@ export class CodexDriver implements DriverPort {
       this.options,
       this.options.excludeHistory,
       (id) => this.preparedNativeThreads.has(id),
-      recentInputs,
     );
     return this.historyClient;
   }
@@ -1124,9 +1101,6 @@ export class CodexDriver implements DriverPort {
       items: limited,
       ...(input.limit !== undefined && cursor ? { nextCursor: cursor } : {}),
     };
-  }
-  readSidechatTurns(nativeId: string, cursor?: string, afterTurnId?: string) {
-    return this.nativeHistory().readSidechatTurns(nativeId, cursor, afterTurnId);
   }
   async readHistorySession(nativeId: string, cursor?: string, limit?: number) {
     const result = await this.nativeHistory().read(nativeId, cursor, limit);

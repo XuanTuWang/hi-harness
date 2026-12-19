@@ -1047,10 +1047,7 @@ export function createRuntimeHost(
     },
     sidechatForkCapabilities(context, profileId) {
       const profile = authorized(context, profileId);
-      if (!supportsSidechat(profile)) return undefined;
-      if (profile.sidechatForks?.historySync && !exposesHistory(profile))
-        return { ...profile.sidechatForks, historySync: false };
-      return profile.sidechatForks;
+      return supportsSidechat(profile) ? profile.sidechatForks : undefined;
     },
     historySources(context) {
       assertDataScope(context.scope);
@@ -1117,17 +1114,6 @@ export function createRuntimeHost(
           startupLog.warn('runtime.sidechat.fork_cleanup_failed', { resource: 'connection' });
         }
       }
-    },
-    async readSidechatTurns(context, profileId, nativeId, cursor, afterTurnId) {
-      const profile = historyProfile(context, profileId);
-      if (
-        !supportsSidechat(profile) ||
-        !profile.sidechatForks?.historySync ||
-        profile.historyRoute?.(nativeId) === 'managed'
-      )
-        throw new ApplicationError('invalid_request', 'Side chat history unavailable');
-      const { harness } = await historyConnection(context, profile);
-      return harness.readSidechatTurns(nativeId, cursor, afterTurnId);
     },
     async readHistorySession(context, profileId, nativeId, cursor, limit) {
       const profile = historyProfile(context, profileId);

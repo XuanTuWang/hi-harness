@@ -2956,11 +2956,6 @@ export const zhCN = {
   'desktop.chat.sendForbidden': '当前账号没有发送权限。',
   'desktop.chat.chatMissing': '当前会话不存在，请重新打开会话。',
   'desktop.chat.sendConflict': '发送请求与当前会话状态冲突，请刷新后核对。',
-  'desktop.chat.sendHistoryUpdated': '此聊天有新消息。你的消息未发送，请查看后再发送。',
-  'desktop.chat.sendHistoryUnavailable': '暂时无法核对聊天记录，消息未发送。请稍后重试。',
-  'desktop.chat.sendHistoryMismatch':
-    '聊天记录不一致，消息未发送。请核对原会话，或在更早的回复下选择“从这里分支”。',
-  'desktop.chat.externalQuestion': '这条提问来自其他客户端，请在发送端查看原文。',
   'desktop.chat.sendRateLimited': '发送过于频繁，请稍后再试。',
   'desktop.chat.queued': '等待启动',
   'desktop.chat.running': '执行中',
@@ -3206,10 +3201,8 @@ export const zhCN = {
   'desktop.chat.forkUnconfirmed':
     '无法确认新聊天是否已创建。请先查看执行器的会话记录，避免重复创建。',
   'desktop.chat.forkHistoryMismatch':
-    '部分消息与原会话对不上，未创建分支。请尝试在更早的回复下选择“从这里分支”。',
+    '这里的聊天记录与原会话不一致。请在记录一致的最后一条回复下选择“从这里分支”。',
   'desktop.chat.forkAgain': '已核对，重新创建',
-  'desktop.chat.forkHistoryUpdated': '聊天记录有更新，未创建分支。请查看最新消息后重试。',
-  'desktop.chat.forkHistoryUnavailable': '暂时无法核对聊天记录，未创建分支。请稍后重试。',
   'desktop.chat.recalledMemories.one': '本轮记忆 · 1 条',
   'desktop.chat.recalledMemories.many': '本轮记忆 · {count} 条',
   'desktop.chat.recalledMemories.listLabel': '本轮对话的记忆',
@@ -6846,14 +6839,6 @@ export const en = {
   'desktop.chat.sendForbidden': 'This account does not have permission to send messages.',
   'desktop.chat.chatMissing': 'Couldn’t find this chat. Open it again.',
   'desktop.chat.sendConflict': 'This chat changed. Refresh it and check before sending again.',
-  'desktop.chat.sendHistoryUpdated':
-    'Your message wasn’t sent. Review the new messages in this chat before sending again.',
-  'desktop.chat.sendHistoryUnavailable':
-    'Your message wasn’t sent because we couldn’t check the chat history. Try again later.',
-  'desktop.chat.sendHistoryMismatch':
-    'Your message wasn’t sent because the chat histories differ. Check the original session or choose “Fork from here” on an earlier reply.',
-  'desktop.chat.externalQuestion':
-    'This question was sent from another client. Open it there to read the original.',
   'desktop.chat.sendRateLimited': 'Messages are being sent too quickly. Try again later.',
   'desktop.chat.queued': 'Queued',
   'desktop.chat.running': 'Running',
@@ -7117,12 +7102,8 @@ export const en = {
   'desktop.chat.forkUnconfirmed':
     'Could not confirm whether the chat was created. Check your harness history before starting a new branch.',
   'desktop.chat.forkHistoryMismatch':
-    'Some messages don’t match the original session. No branch was created. Try “Fork from here” on an earlier reply.',
+    'This chat differs from the original session. Select “Fork from here” on the last matching reply.',
   'desktop.chat.forkAgain': 'Start a new branch',
-  'desktop.chat.forkHistoryUpdated':
-    'This chat changed. No branch was created. Review the latest messages and try again.',
-  'desktop.chat.forkHistoryUnavailable':
-    'Couldn’t check the chat history. No branch was created. Try again later.',
   'desktop.chat.recalledMemories.one': '1 memory in context',
   'desktop.chat.recalledMemories.many': '{count} memories in context',
   'desktop.chat.recalledMemories.listLabel': 'Memories in context for this turn',

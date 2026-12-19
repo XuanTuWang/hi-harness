@@ -260,21 +260,6 @@ export interface CapabilityContext {
 export interface SidechatForkCapabilities {
   readonly whole: boolean;
   readonly throughTurn: boolean;
-  /** Read completed turns appended to this bound side chat by another client. */
-  readonly historySync?: boolean;
-}
-export interface SidechatTurnPage {
-  /** Oldest first. A cursor fetches the next older page. */
-  turns: {
-    id: string;
-    status: string;
-    assistant?: string;
-    /** A session-scoped input key and, when independently verified, user-facing text. */
-    questionInput?: { key: string; verifiedText?: string };
-    startedAt?: string;
-    completedAt?: string;
-  }[];
-  nextCursor?: string;
 }
 export interface CapabilityDescriptor {
   status: 'supported' | 'unsupported' | 'unavailable';
@@ -369,11 +354,6 @@ export interface DriverPort {
   }>;
   /** Read the visible text of a listed thread without acquiring a native session writer. */
   readHistoryReference?(nativeId: string): Promise<Omit<HistoryReferenceContent, 'content'>>;
-  readSidechatTurns?(
-    nativeId: string,
-    cursor?: string,
-    afterTurnId?: string,
-  ): Promise<SidechatTurnPage>;
   /** Messages are chronological within a page. nextCursor leads to older messages. */
   readHistorySession?(
     nativeId: string,

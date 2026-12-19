@@ -71,7 +71,6 @@ export interface Work {
 }
 export type Values = {
   'conversation-messages': MessageView;
-  'sidechat-last-sync': number;
   'sidechat-title-policy': 'suggest' | 'manual';
   'conversation-work': Work;
   'conversation-views': ConversationView;

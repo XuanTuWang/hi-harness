@@ -12,9 +12,7 @@ import {
   type StorageService,
   type StorageTransaction,
 } from '@hi-harness/storage';
-import type { Work } from './conversation-rows.js';
 
-export const sessionsCollection = 'conversation-runtime-sessions';
 const sessions = 'conversation-transcript-sessions';
 const messages = 'conversation-transcript-messages';
 type Owner = {
@@ -39,119 +37,6 @@ async function owner(tx: StorageTransaction, context: RequestContext, id: string
   )
     throw new ApplicationError('forbidden', 'Session belongs to a different principal');
   return stored;
-}
-
-// Before the reverse index, local chats recorded only their forward
-// bindings. Check metadata in bounded pages, including archived chats.
-// The caller records a verified match so later resumes can look it up directly.
-async function legacySidechat(tx: StorageTransaction, profileId: string, nativeSessionId: string) {
-  let found: string | undefined;
-  const limit = 64;
-  for (const archived of [false, true]) {
-    let before: { createdAt: string; id: string } | undefined;
-    for (;;) {
-      const views = await tx.conversationRows<ConversationView>({
-        kind: 'views',
-        recentSidechats: { archived, ...(before && { before }) },
-        limit,
-      });
-      const ids = views
-        .filter(
-          ({ value }) =>
-            value.sidechatOrigin === 'hh' &&
-            (!value.historySession || value.historySession.localTranscript),
-        )
-        .map(({ id }) => id);
-      if (ids.length) {
-        for (const { id, value } of await tx.getMany<ConversationSession[]>(
-          sessionsCollection,
-          ids,
-        )) {
-          const current = value.at(-1);
-          if (current?.profileId !== profileId || current.nativeSessionId !== nativeSessionId)
-            continue;
-          if (found) throw new ApplicationError('conflict', 'Ambiguous side chat binding');
-          found = id;
-        }
-      }
-      if (views.length < limit) break;
-      const last = views.at(-1)!;
-      before = { createdAt: last.value.createdAt, id: last.id };
-    }
-  }
-  return found;
-}
-
-// Native runs record the principal, but only the original work also records
-// the delegation. A fresh copy inherits that authority from its last reply.
-export async function requireSidechatOwner(
-  tx: StorageTransaction,
-  context: RequestContext,
-  target: { conversationId: string } | { runId: string },
-) {
-  let [work] = await tx.conversationRows<Work>({
-    kind: 'work',
-    ...('runId' in target ? { runIds: [target.runId] } : target),
-    limit: 1,
-  });
-  if (!work && 'conversationId' in target) {
-    const [last] = await tx.conversationRows<MessageView>({
-      kind: 'messages',
-      conversationId: target.conversationId,
-      latest: true,
-      limit: 1,
-    });
-    const runId = last?.value.syncedTurn?.anchorRunId ?? last?.value.forkSourceRunId;
-    if (runId)
-      [work] = await tx.conversationRows<Work>({ kind: 'work', runIds: [runId], limit: 1 });
-  }
-  const origin = work?.value.origin;
-  if (
-    !origin ||
-    origin.principalId !== context.principalId ||
-    origin.delegationRef !== context.delegationRef
-  )
-    throw new ApplicationError('forbidden', 'Session belongs to a different principal');
-}
-
-export async function localSidechatForSession(
-  tx: StorageTransaction,
-  context: RequestContext,
-  profileId: string,
-  input: { nativeSessionId: string; nativeSessionVersion?: string },
-) {
-  const { nativeSessionId } = input;
-  const source = await owner(tx, context, key(profileId, nativeSessionId));
-  if (source?.external) return;
-  let id = source?.conversationId;
-  if (!id) {
-    // A new fork already has a bound conversation before its first local run.
-    const [bound] = await tx.conversationRows<ConversationView>({
-      kind: 'views',
-      history: { profileId, nativeSessionId },
-      limit: 1,
-    });
-    id = bound?.value.historySession?.localTranscript
-      ? bound.id
-      : await legacySidechat(tx, profileId, nativeSessionId);
-    if (!id) return;
-    await requireSidechatOwner(tx, context, { conversationId: id });
-  }
-  const view = (await tx.get<ConversationView>('conversation-views', id))?.value;
-  const current = (await tx.get<ConversationSession[]>(sessionsCollection, id))?.value.at(-1);
-  const binding = current ?? view?.historySession;
-  if (
-    view?.purpose !== 'history' ||
-    view.sidechatOrigin !== 'hh' ||
-    (view.historySession && !view.historySession.localTranscript) ||
-    binding?.profileId !== profileId ||
-    binding.nativeSessionId !== nativeSessionId ||
-    (binding.nativeSessionVersion ?? nativeSessionId) !==
-      (input.nativeSessionVersion ?? nativeSessionId)
-  )
-    throw new ApplicationError('conflict', 'Native session identity changed');
-  if (!source && current) await bindTranscript(tx, context, current, id, false);
-  return id;
 }
 
 /** Even a local-only history page must check who owns the binding. */

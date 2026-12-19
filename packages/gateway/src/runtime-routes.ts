@@ -1635,7 +1635,6 @@ export async function routeRuntime(
     const message = {
       conversationId: id,
       clientMessageId,
-      ...(v.seenMessageId !== undefined && { seenMessageId: text(v.seenMessageId) }),
       text: combinedText,
       ...(prepared ? { bindAttachments: prepared.bind } : {}),
       ...(combinedDisplayText === undefined ? {} : { displayText: combinedDisplayText }),

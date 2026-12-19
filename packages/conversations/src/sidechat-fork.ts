@@ -5,11 +5,44 @@ import {
   type MessageView,
   type RequestContext,
 } from '@hi-harness/contracts';
+import type { StorageTransaction } from '@hi-harness/storage';
+import type { Work } from './conversation-rows.js';
 import { getRunDetails } from './run-details.js';
-import { requireSidechatOwner } from './session-transcript.js';
 import type { RuntimeConversationOptions } from './chat-api.js';
 
 type ConfirmedFork = { nativeId: string; messageId: string };
+
+// Native runs record the principal, but only the original work also records
+// the delegation. A fresh copy inherits that authority from its last reply.
+export async function requireSidechatOwner(
+  tx: StorageTransaction,
+  context: RequestContext,
+  target: { conversationId: string } | { runId: string },
+) {
+  let [work] = await tx.conversationRows<Work>({
+    kind: 'work',
+    ...('runId' in target ? { runIds: [target.runId] } : target),
+    limit: 1,
+  });
+  if (!work && 'conversationId' in target) {
+    const [last] = await tx.conversationRows<MessageView>({
+      kind: 'messages',
+      conversationId: target.conversationId,
+      latest: true,
+      limit: 1,
+    });
+    const runId = last?.value.forkSourceRunId;
+    if (runId)
+      [work] = await tx.conversationRows<Work>({ kind: 'work', runIds: [runId], limit: 1 });
+  }
+  const origin = work?.value.origin;
+  if (
+    !origin ||
+    origin.principalId !== context.principalId ||
+    origin.delegationRef !== context.delegationRef
+  )
+    throw new ApplicationError('forbidden', 'Session belongs to a different principal');
+}
 
 // Native history may contain turns written by another client. Verify the complete
 // visible prefix before creating a branch, including replies inherited from ancestors.
@@ -18,8 +51,8 @@ export async function verifyForkHistory(
   context: RequestContext,
   end: MessageView,
   nativeTurnIds: readonly string[],
+  whole: boolean,
   turnId: (detail: ConversationRunDetail) => string | undefined,
-  requireLatest: boolean,
 ) {
   const mismatch = new ApplicationError(
     'sidechat_history_mismatch',
@@ -31,8 +64,7 @@ export async function verifyForkHistory(
       conversationId: end.conversationId,
       throughSeq: end.seq,
     });
-    const expected: string[] = [];
-    const localRuns = new Map<string, number>();
+    const runs = new Set<string>();
     for (const { value } of rows) {
       if (
         value.role !== 'assistant' ||
@@ -40,27 +72,31 @@ export async function verifyForkHistory(
         (value.displayText === '' && !value.quote)
       )
         continue;
-      if (value.syncedTurn) {
-        expected.push(value.syncedTurn.id);
-        continue;
-      }
       const id = value.forkSourceRunId ?? value.originRunId;
-      // A local run can emit several assistant messages. Only count it once.
-      if (id && !localRuns.has(id)) {
-        localRuns.set(id, expected.length);
-        expected.push('');
+      if (id) runs.add(id);
+    }
+    const ids = [...runs];
+    // A reply fork only needs the selected prefix. A whole copy must also
+    // account for any turns appended in another client.
+    if (whole && ids.length !== nativeTurnIds.length) throw mismatch;
+    const last = nativeTurnIds[ids.length - 1];
+    if (
+      !last ||
+      rows.at(-1)?.value.messageId !== end.messageId ||
+      ids.at(-1) !== (end.forkSourceRunId ?? end.originRunId)
+    )
+      throw mismatch;
+    // A run can emit several assistant messages. Compare each run once, in
+    // transcript order. Storage does not guarantee the order of a batch read.
+    for (let start = 0; start < ids.length; start += 64) {
+      const batch = ids.slice(start, start + 64);
+      const details = await getRunDetails(tx, batch);
+      const turns = new Map(details.map(({ id, value }) => [id, turnId(value)]));
+      for (const [i, id] of batch.entries()) {
+        const expected = turns.get(id);
+        if (!expected || expected !== nativeTurnIds[start + i]) throw mismatch;
       }
     }
-    if (rows.at(-1)?.value.messageId !== end.messageId) throw mismatch;
-    const ids = [...localRuns.keys()];
-    for (let start = 0; start < ids.length; start += 64) {
-      const details = await getRunDetails(tx, ids.slice(start, start + 64));
-      for (const { id, value } of details) expected[localRuns.get(id)!] = turnId(value) ?? '';
-    }
-    const last = expected.at(-1);
-    if (!last || expected.some((id, i) => !id || id !== nativeTurnIds[i])) throw mismatch;
-    if (requireLatest && nativeTurnIds.length !== expected.length)
-      throw new ApplicationError('sidechat_history_updated', 'Side chat changed before copying');
     return last;
   });
 }

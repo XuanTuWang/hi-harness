@@ -257,9 +257,6 @@ const deliveryErrors: Record<string, MessageKey> = {
   forbidden: 'desktop.chat.sendForbidden',
   not_found: 'desktop.chat.chatMissing',
   conflict: 'desktop.chat.sendConflict',
-  sidechat_history_updated: 'desktop.chat.sendHistoryUpdated',
-  sidechat_history_unavailable: 'desktop.chat.sendHistoryUnavailable',
-  sidechat_history_mismatch: 'desktop.chat.sendHistoryMismatch',
   rate_limited: 'desktop.chat.sendRateLimited',
 };
 type SubmittedMessage = {
@@ -1599,13 +1596,8 @@ export function ChatView({
       },
     });
     subscription.current = watching;
-    const refreshSource = (event: Event) => {
-      if (event instanceof CustomEvent && event.detail === conversationId) watching.refresh();
-    };
-    window.addEventListener('hh-sidechats-changed', refreshSource);
     return () => {
       disposed = true;
-      window.removeEventListener('hh-sidechats-changed', refreshSource);
       watching.close();
       if (subscription.current === watching) subscription.current = undefined;
     };
@@ -1629,7 +1621,6 @@ export function ChatView({
     (item) => item.conversationId === chat?.conversationId,
   );
   const persistedMessageIds = new Set(chat?.messages.map((message) => message.id));
-  const language = desktopLanguage();
   const displayMessages = useMemo(() => {
     const messages = chat?.messages ?? [];
     const extra = submittedMessages.filter(
@@ -1639,7 +1630,7 @@ export function ChatView({
     );
     const displayed = [...messages, ...extra.map((item) => item.message)];
     return historyKind ? sidechatDisplayMessages(displayed) : displayed;
-  }, [chat?.conversationId, chat?.messages, historyKind, submittedMessages, language]);
+  }, [chat?.conversationId, chat?.messages, historyKind, submittedMessages]);
   const { rows, firstReplyByRun, mergedRuns } = useMemo(
     () => chatTimeline(displayMessages, chat?.runs ?? [], purpose),
     [displayMessages, chat?.runs, purpose],
@@ -2245,9 +2236,6 @@ export function ChatView({
             submission.displayText,
             submission.references,
             submission.quote,
-            undefined,
-            undefined,
-            historyKind ? chat?.messages.at(-1)?.id : undefined,
           );
       if (mounted.current && packageCommand) window.dispatchEvent(new Event('hh-plugins-changed'));
       if (mounted.current && historyKind) window.dispatchEvent(new Event('hh-sidechats-changed'));
@@ -2264,28 +2252,8 @@ export function ChatView({
       );
       subscription.current?.refresh();
     } catch (cause) {
-      const code = cause instanceof Error ? cause.message : '';
-      // History checks reject before dispatch. Restore the original draft even
-      // after navigation, but never overwrite a new message typed in the meantime.
-      const restore =
-        shownId &&
-        (code === 'sidechat_history_updated' ||
-          code === 'sidechat_history_unavailable' ||
-          code === 'sidechat_history_mismatch') &&
-        readDraft() === emptyComposerDraft;
-      if (restore) {
-        drafts.set(
-          key,
-          text === draft
-            ? composer
-            : {
-                ...composer,
-                text,
-                ...(contextText && { shortcut: { text, guide: contextText } }),
-              },
-        );
-      }
-      if (current()) {
+      if (mounted.current && version === viewVersion.current) {
+        const code = cause instanceof Error ? cause.message : '';
         const detail = Object.hasOwn(deliveryErrors, code) ? t(deliveryErrors[code]!) : undefined;
         if (!shownId) {
           if (pendingInput.current !== submission) return;
@@ -2293,11 +2261,6 @@ export function ChatView({
           if (clientMessageId && requestRef.current?.submitId === clientMessageId)
             invalidatePendingSubmit();
           if (readDraft() !== composer) return;
-        } else if (restore) {
-          setSubmittedMessages((previous) =>
-            previous.filter((item) => item.clientMessageId !== shownId),
-          );
-          setQuote((latest) => latest ?? quote);
         } else {
           setSubmittedMessages((previous) =>
             previous.map((item) =>
@@ -3427,7 +3390,6 @@ export function ChatView({
               submitted?.status
             ) : undefined;
           const quoteEnabled =
-            !message.externalQuestion &&
             Boolean(chat && canQuoteMessage(message, chat)) &&
             !isLocal &&
             !message.cardResponse &&
@@ -3661,7 +3623,7 @@ export function ChatView({
             {...(progressRunId && { onOpen: () => openRun(progressRunId) })}
           />
         )}
-        {chat?.status === 'cancelled' && !chat.messages.at(-1)?.sidechatOutcome && (
+        {chat?.status === 'cancelled' && (
           <div className="execution-stopped" role="status">
             {t('desktop.chat.stopped')}
           </div>
@@ -3679,7 +3641,6 @@ export function ChatView({
         )}
         {chat &&
           (chat.status === 'failed' || chat.status === 'unknown_outcome') &&
-          !chat.messages.at(-1)?.sidechatOutcome &&
           !(chat.writerBlocked && chat.failureReason === 'runtime_session_busy') && (
             <div className="runtime-progress" role="status">
               <strong>

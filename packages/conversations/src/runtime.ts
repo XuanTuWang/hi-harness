@@ -1,5 +1,4 @@
-import { sidechatAnchor, sidechatSuffix } from './sidechat-history.js';
-import { forkOnce, verifyForkHistory } from './sidechat-fork.js';
+import { forkOnce, requireSidechatOwner, verifyForkHistory } from './sidechat-fork.js';
 import { sidechatTitleGenerator } from './sidechat-title.js';
 import {
   createExternalCodexReader,
@@ -67,10 +66,7 @@ import {
   bindTranscript,
   hasTranscriptPrefix,
   indexTranscriptMessage,
-  localSidechatForSession,
   readTranscript,
-  requireSidechatOwner,
-  sessionsCollection,
   type TranscriptBinding,
 } from './session-transcript.js';
 import { createNativeImagePages } from './native-image-pages.js';
@@ -160,6 +156,7 @@ async function readRun(tx: StorageTransaction, context: RequestContext, runId: s
   return { revision: stored.revision, ledger: stored.value, detail: detail.value };
 }
 
+const sessionsCollection = 'conversation-runtime-sessions';
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const now = () => new Date().toISOString();
 const sidechatReviewWindowMs = 24 * 60 * 60_000;
@@ -782,16 +779,6 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
             if (selectedProfile.useConversationTranscript)
               transcript = await bindTranscript(tx, context, view, id, Boolean(binding));
             if (freshRunId) return;
-            // Index the local owner with the forward binding. Native-history
-            // drivers keep their own transcript, so no message index is needed.
-            if (
-              !transcript &&
-              route === 'native' &&
-              conversation.sidechatOrigin === 'hh' &&
-              (!conversation.historySession || conversation.historySession.localTranscript) &&
-              options.runtimes.sidechatForkCapabilities?.(context, profileId)?.historySync
-            )
-              await bindTranscript(tx, context, view, id, false);
             const previous = await tx.get<ConversationSession[]>(sessionsCollection, id);
             const history = previous?.value ?? [];
             const last = history.at(-1);
@@ -1688,13 +1675,10 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     // The external prefix precedes the imported sidechat's own persisted messages.
     return { ...page, messages: page.messages.filter((message) => !message.nativeRunId) };
   }
-  // A separately imported history view may contain only a local suffix.
-  // Such a view cannot validate the full native prefix of a synchronized fork.
+  // An imported chat may only contain a suffix of its native transcript.
   function sidechatForks(context: RequestContext, view: ConversationView, profileId: string) {
-    const forks = options.runtimes.sidechatForkCapabilities?.(context, profileId);
-    if (forks?.historySync && view.historySession && !view.historySession.localTranscript)
-      return undefined;
-    return forks;
+    if (view.historySession && !view.historySession.localTranscript) return undefined;
+    return options.runtimes.sidechatForkCapabilities?.(context, profileId);
   }
 
   async function snapshot(
@@ -1748,10 +1732,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         (codexSidechat ? undefined : configuredProfile?.defaultPermission))
       : undefined;
     const nativeSessionId =
-      (conversation.historySession?.localTranscript ? session?.nativeSessionId : undefined) ??
-      conversation.historySession?.nativeSessionId ??
-      session?.nativeSessionId ??
-      '';
+      conversation.historySession?.nativeSessionId ?? session?.nativeSessionId ?? '';
     const fileRoots = conversation.historySession?.cwd
       ? [conversation.historySession.cwd]
       : undefined;
@@ -1774,10 +1755,11 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       // one batch for the visible page, just as dispatch checks the chosen run.
       const sourceIds = [
         ...new Set(
-          state.messages.flatMap((m) => {
-            const source = m.syncedTurn?.anchorRunId ?? m.forkSourceRunId;
-            return m.conversationId === id && m.role === 'assistant' && source ? [source] : [];
-          }),
+          state.messages.flatMap((m) =>
+            m.conversationId === id && m.role === 'assistant' && m.forkSourceRunId
+              ? [m.forkSourceRunId]
+              : [],
+          ),
         ),
       ];
       if (sourceIds.length) {
@@ -1826,24 +1808,20 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
               })
               .join('\n\n');
         }
-        const extractedAttachments =
-          !m.syncedTurn && text.includes('/.hh-attachments/')
-            ? extractAttachmentViews(text).attachments
-            : [];
+        const extractedAttachments = text.includes('/.hh-attachments/')
+          ? extractAttachmentViews(text).attachments
+          : [];
         return {
           id: m.messageId,
-          ...(m.syncedTurn && m.role === 'user' && !text && { externalQuestion: true as const }),
-          ...(m.syncedTurn?.outcome && { sidechatOutcome: m.syncedTurn.outcome }),
           ...(m.forkedFromConversationId && {
             forkedFromConversationId: m.forkedFromConversationId,
           }),
           ...(canFork &&
             m.role === 'assistant' &&
             !m.userInputRequest &&
-            !m.syncedTurn?.outcome &&
-            forkableRuns.has(
-              m.syncedTurn?.anchorRunId ?? m.forkSourceRunId ?? m.originRunId ?? '',
-            ) && {
+            (m.forkSourceRunId
+              ? forkableRuns.has(m.forkSourceRunId)
+              : m.originRunId && forkableRuns.has(m.originRunId)) && {
               canFork: true as const,
             }),
           ...(m.clientMessageId ? { clientMessageId: m.clientMessageId } : {}),
@@ -1989,20 +1967,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           ? 'runtime_session_busy'
           : 'runtime_preparation_failed'
         : undefined);
-    // A synchronized reply can be newer than the last local execution.
-    const tail =
-      !before &&
-      !unconfirmed &&
-      (!latest || ['succeeded', 'cancelled', 'failed'].includes(latest.state))
-        ? state.messages.at(-1)?.syncedTurn
-        : undefined;
-    const status = tail
-      ? tail.outcome === 'interrupted'
-        ? 'cancelled'
-        : (tail.outcome ?? 'succeeded')
-      : latest?.state === 'cancelling'
-        ? 'starting'
-        : (latest?.state ?? 'idle');
+    const status = latest?.state === 'cancelling' ? 'starting' : (latest?.state ?? 'idle');
     // For continued transcripts the local suffix has its own sequence cursor. Only read the
     // older source once the local window is exhausted, including pages made of hidden rows.
     const continuedTranscript =
@@ -2193,9 +2158,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       ...(extensions && { extensions }),
       ...(runAttachments && { runAttachments }),
       status,
-      ...(!tail && latest ? { turnMessageId: latest.messageId } : {}),
-      ...(!tail && latest?.runId ? { runId: latest.runId } : {}),
-      ...(!tail && failureReason ? { failureReason } : {}),
+      ...(latest ? { turnMessageId: latest.messageId } : {}),
+      ...(latest?.runId ? { runId: latest.runId } : {}),
+      ...(failureReason ? { failureReason } : {}),
       userInputRequests: [...questions.values()].map((request) => ({
         ...request,
         runId: latestRun!.run.runId,
@@ -2663,83 +2628,6 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     });
     return { ...message, text: rendered.text, displayText: input.displayText ?? input.text, quote };
   }
-  const refreshing = new Map<string, Promise<boolean>>();
-  async function refreshSidechat(context: RequestContext, id: string) {
-    const key = JSON.stringify([identity(context, id), context.principalId, context.delegationRef]);
-    const pending = refreshing.get(key);
-    if (pending) return pending;
-    const read = syncSidechat(context, id).finally(() => refreshing.delete(key));
-    refreshing.set(key, read);
-    return read;
-  }
-  async function syncSidechat(context: RequestContext, id: string) {
-    const { runtimes } = options;
-    if (!runtimes.readSidechatTurns) return false;
-    const state = await conversations.runtimeState(context, id, { messageLimitIfIdle: 1 });
-    const view = state.conversations[0];
-    const end = state.messages[0];
-    const profileId = view?.runtimeProfileId;
-    if (
-      !profileId ||
-      view.purpose !== 'history' ||
-      view.sidechatOrigin !== 'hh' ||
-      (view.historySession && !view.historySession.localTranscript) ||
-      !end ||
-      !runtimes.sidechatForkCapabilities?.(context, profileId)?.historySync
-    )
-      return false;
-    // Use an owned run as an anchor even after several native-only exchanges.
-    // Never import an unbound session or replay a local (compiled) user prompt.
-    const point = await sidechatAnchor(options.storage, context, end);
-    if (!point) return false;
-    const unavailable = new ApplicationError(
-      'sidechat_history_unavailable',
-      'Could not verify the latest side chat history',
-    );
-    try {
-      const { detail } = await loadSidechatRun(context, point.runId);
-      const binding = (await sessionHistory(context, id)).at(-1) ?? view.historySession;
-      const anchor =
-        point.nativeId ?? detail.events.find((event) => event.nativeRunId)?.nativeRunId;
-      if (
-        binding &&
-        (await runtimes.historyRoute?.(context, profileId, binding.nativeSessionId)) === 'managed'
-      )
-        return false;
-      if (
-        !binding?.nativeSessionId ||
-        !anchor ||
-        detail.session.profileId !== profileId ||
-        binding.profileId !== profileId
-      )
-        throw unavailable;
-      const turns = await sidechatSuffix(
-        anchor,
-        (cursor) =>
-          runtimes.readSidechatTurns!(context, profileId, binding.nativeSessionId, cursor, anchor),
-        point.localStop,
-      );
-      if (!turns.length) return false;
-      await conversations.appendSidechatTurns(
-        context,
-        end,
-        binding,
-        point.runId,
-        turns,
-        point.localStop ? anchor : undefined,
-      );
-      return turns.some((turn) => turn.id !== anchor);
-    } catch (error) {
-      if (
-        error instanceof ApplicationError &&
-        (error.code === 'forbidden' ||
-          error.code === 'sidechat_history_updated' ||
-          error.code === 'sidechat_history_mismatch')
-      )
-        throw error;
-      throw unavailable;
-    }
-  }
   const sidechatSources = (context: RequestContext) =>
     options.runtimes.sidechatSources?.(context) ?? options.runtimes.historySources(context);
   const external = options.externalCodex;
@@ -2762,16 +2650,10 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     input: import('./chat-api.js').AppendMessageInput,
     response?: 'receipt',
   ) {
-    // Refresh outside the transaction, but apply its result only after
-    // resolving the request's durable delivery key.
-    const refresh = await refreshSidechat(context, input.conversationId).catch(
-      (error: unknown) => ({ error }),
-    );
-    const { message } = await conversations.deliver(
-      context,
-      { ...(await quotedInput(context, input)), wake: 'now' },
-      refresh,
-    );
+    const { message } = await conversations.deliver(context, {
+      ...(await quotedInput(context, input)),
+      wake: 'now',
+    });
     if (response === 'receipt') {
       return {
         messageId: message.messageId,
@@ -2789,7 +2671,6 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     const result = await forkOnce(options.storage, context, input, key, async (reserve) => {
       const { messageId } = input;
       const whole = messageId === undefined;
-      if (whole) await refreshSidechat(context, input.conversationId);
       const source = whole
         ? await conversations.runtimeState(context, input.conversationId, { messageLimitIfIdle: 1 })
         : await conversations.snapshot(context, input.conversationId, {
@@ -2802,7 +2683,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         (item) => item.conversationId === input.conversationId,
       );
       const end = source.messages[0];
-      const runId = end?.syncedTurn?.anchorRunId ?? end?.forkSourceRunId ?? end?.originRunId;
+      const runId = end?.forkSourceRunId ?? end?.originRunId;
       const forks = view?.runtimeProfileId
         ? sidechatForks(context, view, view.runtimeProfileId)
         : undefined;
@@ -2816,41 +2697,27 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         end.role !== 'assistant' ||
         end.displayText === '' ||
         end.userInputRequest ||
-        !runId ||
-        (!whole && end.syncedTurn?.outcome) ||
-        (end.syncedTurn && !forks.historySync)
+        !runId
       )
         throw new ApplicationError('invalid_request', 'Side chat fork point is unavailable');
       const { detail } = await loadSidechatRun(context, runId);
-      const lastTurnId =
-        end.syncedTurn?.id ??
-        (whole && (end.forkSourceRunId || !forks.throughTurn)
-          ? undefined
-          : (detail.events.find((event) => event.nativeRunId)?.nativeRunId ?? undefined));
+      const lastTurnId = whole
+        ? undefined
+        : (detail.events.find((event) => event.nativeRunId)?.nativeRunId ?? undefined);
       if (
         (!whole && !lastTurnId) ||
-        (detail.run.status !== 'succeeded' &&
-          !(
-            end.syncedTurn &&
-            (detail.run.status === 'cancelled' || detail.run.status === 'failed')
-          )) ||
+        detail.run.status !== 'succeeded' ||
         detail.session.kind !== profile(context, view.runtimeProfileId).kind ||
         detail.session.profileId !== view.runtimeProfileId ||
-        (!end.forkSourceRunId &&
-          !end.syncedTurn &&
-          detail.run.conversationId !== input.conversationId)
+        (!end.forkSourceRunId && detail.run.conversationId !== input.conversationId)
       )
         throw new ApplicationError('conflict', 'Side chat turn is not available');
-      // Synced replies have no local run. Their anchor can belong to a parent
-      // chat, so branch the current binding, never the anchor's session.
-      const binding = end.syncedTurn
-        ? ((await sessionHistory(context, input.conversationId)).at(-1) ?? view.historySession)
-        : whole && end.forkSourceRunId
-          ? view.historySession
-          : undefined;
-      if (end.syncedTurn && (!binding || binding.profileId !== view.runtimeProfileId))
-        throw new ApplicationError('conflict', 'Side chat session is unavailable');
-      const session = binding ? { ...binding, kind: detail.session.kind } : detail.session;
+      // A branch with only inherited messages has its own native session.
+      // Copy that session, even if its parent has since received more turns.
+      const session =
+        whole && end.forkSourceRunId && view.historySession
+          ? { ...view.historySession, kind: detail.session.kind }
+          : detail.session;
       const nativeId = await options.runtimes.forkSidechat(
         context,
         session,
@@ -2862,8 +2729,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
             context,
             end,
             turns,
+            whole,
             ({ events }) => events.find((event) => event.nativeRunId)?.nativeRunId ?? undefined,
-            whole && !!forks.historySync,
           ),
       );
       if (!nativeId || nativeId === session.nativeSessionId)
@@ -3116,17 +2983,6 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         .find((item) => item.profileId === profileId);
       if (!source)
         throw new ApplicationError('invalid_request', 'Runtime does not support native history');
-      if (options.runtimes.sidechatForkCapabilities?.(context, profileId)?.historySync) {
-        const id = await options.storage.transaction(context, (tx) =>
-          localSidechatForSession(tx, context, profileId, input),
-        );
-        if (id) {
-          const current = await chat.get(context, id);
-          if (current?.profileId !== profileId || current.nativeSessionId !== input.nativeSessionId)
-            throw new ApplicationError('conflict', 'Native session identity changed');
-          return current;
-        }
-      }
       const capabilities = await options.runtimes
         .capabilities(context, profileId)
         .catch(() => undefined);
@@ -3217,28 +3073,6 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       if (isExternalCodexId(id)) {
         const reader = externalReader(await chat.historySources(context));
         return reader ? reader.get(id) : null;
-      }
-      if (
-        !window?.beforeMessageId &&
-        window?.beforeSeq === undefined &&
-        !window?.nativeCursor &&
-        window?.source !== 'native'
-      ) {
-        // Offline readers can still open the last saved transcript. Sending and
-        // copying recheck the binding and surface any remaining read failure.
-        try {
-          await refreshSidechat(context, id);
-        } catch (error) {
-          if (
-            !(
-              error instanceof ApplicationError &&
-              (error.code === 'sidechat_history_updated' ||
-                error.code === 'sidechat_history_mismatch' ||
-                error.code === 'sidechat_history_unavailable')
-            )
-          )
-            throw error;
-        }
       }
       if (!window) return snapshot(context, id, limit);
       const pageSize = limit ?? 60;
